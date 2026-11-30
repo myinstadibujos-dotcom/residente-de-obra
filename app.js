@@ -461,6 +461,16 @@ document.getElementById("appHeader").addEventListener("click", async () => {
   document.getElementById("obraModal").classList.add("open");
 });
 document.getElementById("closeObraModal").addEventListener("click", closeObraModal);
+
+// Menú (⋮): copia de seguridad, nube, IA, notificaciones, ayuda
+const menuModal = document.getElementById("menuModal");
+document.getElementById("btnMenu").addEventListener("click", (e) => {
+  e.stopPropagation(); // que no abra el selector de obras
+  document.getElementById("appVersion").textContent = APP_VERSION;
+  menuModal.classList.add("open");
+});
+document.getElementById("closeMenuModal").addEventListener("click", () => menuModal.classList.remove("open"));
+menuModal.addEventListener("click", (e) => { if (e.target === menuModal) menuModal.classList.remove("open"); });
 document.getElementById("obraModal").addEventListener("click", (e) => { if (e.target.id === "obraModal") closeObraModal(); });
 
 document.getElementById("btnCrearObra").addEventListener("click", async () => {
@@ -1165,6 +1175,7 @@ function compressImage(file, maxWidth = 1100, quality = 0.72) {
 
 // ---------- Navegación ----------
 function goToScreen(name) {
+  if (name === "inicio") renderInicioPendientes();
   document.querySelectorAll(".screen").forEach((s) => s.classList.remove("active"));
   document.getElementById(`screen-${name}`).classList.add("active");
   document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.screen === name));
@@ -1744,7 +1755,7 @@ let tareasFiltro = "pendientes"; // "todas" | "pendientes" | "completadas"
 
 function calcularUrgencia(tarea) {
   if (tarea.estado === "completada") return "completada";
-  const hoy = new Date().toISOString().slice(0, 10);
+  const hoy = hoyLocalISO();
   if (tarea.fechaLimite < hoy) return "vencida";
   const anticipacion = tarea.diasAnticipacion ?? 2;
   const limite = new Date(tarea.fechaLimite + "T00:00:00");
@@ -2071,7 +2082,7 @@ async function renderDevolucionesScreen() {
 function refrescarDevoluciones() { renderDevolucionesScreen(); renderInicioDevolucionesBanner(); }
 
 async function marcarDevuelto(id) {
-  const d = (await getAllDevoluciones()).find((x) => x.id === id);
+  const d = (await getAllFromStore("devoluciones")).find((x) => x.id === id);
   if (!d) return;
   const total = d.cantidad != null && d.cantidad !== "" ? parseFloat(d.cantidad) : null;
   if (total != null && total > 1) {
@@ -2180,33 +2191,90 @@ devForm.addEventListener("submit", async (e) => {
   refrescarDevoluciones();
 });
 
-// Aviso en Inicio (de todas las obras).
-async function renderInicioDevolucionesBanner() {
-  const el = document.getElementById("inicioDevolucionesBanner");
-  if (!el) return;
-  const pend = (await getAllFromStore("devoluciones")).filter((d) => d.estado !== "devuelto");
-  if (!pend.length) { el.innerHTML = ""; return; }
-  const venc = pend.filter((d) => d.fechaLimite && diasHastaFecha(d.fechaLimite) < 0).length;
-  el.innerHTML = `<div class="low-stock-banner" style="cursor:pointer;" id="inicioDevolucionesBannerClick">
-    🔁 Debes devolver <b>${pend.length}</b> cosa${pend.length > 1 ? "s" : ""}${venc ? ` (<b>${venc}</b> vencida${venc > 1 ? "s" : ""})` : ""}.
-    <span style="text-decoration:underline;">Ver →</span></div>`;
-  document.getElementById("inicioDevolucionesBannerClick").addEventListener("click", () => goToScreen("devoluciones"));
-}
+// Los avisos de Inicio ahora son el panel "Por hacer" (ver renderInicioPendientes).
+async function renderInicioDevolucionesBanner() { return renderInicioPendientes(); }
 
 // ---------- Tareas: banner en Inicio + notificaciones ----------
-async function renderInicioTareasBanner() {
-  const todas = await getAllTareas(true); // siempre across todas las obras para el resumen de Inicio
-  const vencidas = todas.filter((t) => calcularUrgencia(t) === "vencida");
-  const proximas = todas.filter((t) => calcularUrgencia(t) === "proxima");
-  const el = document.getElementById("inicioTareasBanner");
-  if (!vencidas.length && !proximas.length) { el.innerHTML = ""; return; }
-  el.innerHTML = `
-    <div class="low-stock-banner" style="cursor:pointer;" id="inicioTareasBannerClick">
-      ${vencidas.length ? `⚠ Tienes <b>${vencidas.length}</b> tarea${vencidas.length > 1 ? "s" : ""} vencida${vencidas.length > 1 ? "s" : ""}.` : ""}
-      ${proximas.length ? ` ⏰ <b>${proximas.length}</b> próxima${proximas.length > 1 ? "s" : ""} a vencer.` : ""}
-      <span style="text-decoration:underline;">Ver pendientes →</span>
-    </div>`;
-  document.getElementById("inicioTareasBannerClick").addEventListener("click", () => goToScreen("tareas"));
+async function renderInicioTareasBanner() { return renderInicioPendientes(); }
+
+// Panel "Por hacer" de Inicio: tareas, cosas por devolver y avisos de pedidos / inventario.
+async function renderInicioPendientes() {
+  const el = document.getElementById("inicioPendientes");
+  if (!el) return;
+  const [tareasTodas, devsTodas, obras, pedidos, items] = await Promise.all([
+    getAllTareas(true), getAllFromStore("devoluciones"), getAllObras(), getAllPedidos(), getAllItems(),
+  ]);
+  const nombreObra = {};
+  obras.forEach((o) => { nombreObra[o.id] = o.nombre; });
+  const variasObras = obras.length > 1;
+
+  const LIM_TAREAS = 8, LIM_DEVS = 5;
+  const tareas = tareasTodas.filter((t) => t.estado !== "completada");
+  const devs = devsTodas.filter((d) => d.estado !== "devuelto")
+    .sort((a, b) => (a.fechaLimite || "9999").localeCompare(b.fechaLimite || "9999") || (a.id - b.id));
+
+  let html = "";
+
+  if (tareas.length) {
+    html += `<div class="asistencia-group-title">✅ Tareas pendientes (${tareas.length})</div>`;
+    html += tareas.slice(0, LIM_TAREAS).map((t) => {
+      const urg = calcularUrgencia(t);
+      const n = diasHastaFecha(t.fechaLimite);
+      const plazo = n < 0 ? `⚠ Venció hace ${-n} día${-n === 1 ? "" : "s"}` : n === 0 ? "⏰ Vence hoy" : n === 1 ? "⏰ Vence mañana" : `${urg === "proxima" ? "⏰ " : ""}Vence el ${formatFechaLarga(t.fechaLimite)}`;
+      return `<div class="pend-row ${urg}" data-go="tareas">
+        <button type="button" class="pend-check" data-tarea="${t.id}" aria-label="Marcar completada">✓</button>
+        <div class="pend-txt"><div class="pend-tit">${escapeHtml(t.titulo)}</div>
+        <div class="pend-sub ${urg}">${plazo}${variasObras && nombreObra[t.obraId] ? " · " + escapeHtml(nombreObra[t.obraId]) : ""}</div></div>
+        <span class="pend-flecha">›</span>
+      </div>`;
+    }).join("");
+    if (tareas.length > LIM_TAREAS) html += `<button type="button" class="btn btn-secondary btn-block" data-go="tareas" style="margin-bottom:10px;">Ver las ${tareas.length} tareas →</button>`;
+  }
+
+  if (devs.length) {
+    html += `<div class="asistencia-group-title">🔁 Por devolver (${devs.length})</div>`;
+    html += devs.slice(0, LIM_DEVS).map((d) => {
+      const vencida = d.fechaLimite && diasHastaFecha(d.fechaLimite) < 0;
+      const cant = cantidadDevTexto(d);
+      return `<div class="pend-row ${vencida ? "vencida" : ""}" data-go="devoluciones">
+        <button type="button" class="pend-check" data-dev="${d.id}" aria-label="Marcar devuelto">✓</button>
+        <div class="pend-txt"><div class="pend-tit">${escapeHtml(d.objeto)}${cant ? " · " + escapeHtml(cant) : ""}</div>
+        <div class="pend-sub ${vencida ? "vencida" : ""}">A ${escapeHtml(d.persona)}${d.fechaLimite ? " · " + plazoDevTexto(d) : ""}</div></div>
+        <span class="pend-flecha">›</span>
+      </div>`;
+    }).join("");
+    if (devs.length > LIM_DEVS) html += `<button type="button" class="btn btn-secondary btn-block" data-go="devoluciones" style="margin-bottom:10px;">Ver las ${devs.length} devoluciones →</button>`;
+  }
+
+  // Avisos de esta obra
+  const enTramite = pedidos.filter((p) => ["pendiente", "aprobado", "pedido"].includes(p.estado)).length;
+  const agotados = items.filter((i) => i.stock <= 0).length;
+  const bajos = items.filter((i) => i.stock > 0 && i.minimo != null && i.minimo !== "" && i.stock <= parseFloat(i.minimo)).length;
+  const avisos = [];
+  if (agotados) avisos.push({ go: "inventario", rojo: true, txt: `🚫 ${agotados} material${agotados > 1 ? "es" : ""} agotado${agotados > 1 ? "s" : ""}` });
+  if (bajos) avisos.push({ go: "inventario", txt: `⚠ ${bajos} material${bajos > 1 ? "es" : ""} por debajo del mínimo` });
+  if (enTramite) avisos.push({ go: "pedidos", txt: `📦 ${enTramite} pedido${enTramite > 1 ? "s" : ""} en trámite` });
+  if (avisos.length) {
+    html += `<div class="asistencia-group-title">Avisos de esta obra</div>` + avisos.map((a) =>
+      `<div class="pend-row pend-aviso ${a.rojo ? "rojo" : ""}" data-go="${a.go}"><div class="pend-txt"><div class="pend-tit">${a.txt}</div></div><span class="pend-flecha">›</span></div>`).join("");
+  }
+
+  if (!html) html = `<div class="empty-state" style="padding:18px 10px;"><div class="big">✅</div><p>No tienes nada pendiente.<br>¡Todo al día!</p></div>`;
+  el.innerHTML = html;
+
+  el.querySelectorAll("[data-go]").forEach((n) => n.addEventListener("click", () => goToScreen(n.dataset.go)));
+  el.querySelectorAll("[data-tarea]").forEach((b) => b.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
+    const t = await getTarea(parseInt(b.dataset.tarea, 10));
+    t.estado = "completada";
+    await saveTarea(t);
+    showToast("Tarea completada ✔");
+    renderInicioPendientes();
+  }));
+  el.querySelectorAll("[data-dev]").forEach((b) => b.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    marcarDevuelto(parseInt(b.dataset.dev, 10));
+  }));
 }
 
 async function checkYNotificarTareas() {
@@ -5323,6 +5391,7 @@ form.addEventListener("submit", async (e) => {
 });
 
 // ---------- Copia de seguridad ----------
+const APP_VERSION = "v32";
 const BACKUP_STORES = ["obras", "bitacora", "inv_items", "inv_movs", "personal", "asistencia", "nomina_pagos", "maq_equipos", "maq_usos", "caja_movs", "pedidos", "dias_trabajados", "cargos", "tareas", "categorias_inventario", "unidades_inventario", "actividades_inventario", "devoluciones"];
 
 document.getElementById("btnExport").addEventListener("click", async () => {

@@ -20,7 +20,10 @@
       <p class="project-name" id="projectName">Cargando…</p>
       <p class="project-sub" id="projectSub">CONTROL DE OBRA — RESIDENTE</p>
     </div>
-    <span class="app-header-caret">▾</span>
+    <div class="app-header-right">
+      <span class="app-header-caret">▾</span>
+      <button type="button" class="app-header-menu" id="btnMenu" aria-label="Menú y ajustes">⋮</button>
+    </div>
   </div>
 </header>
 
@@ -29,8 +32,10 @@
   <!-- ---------- INICIO ---------- -->
   <section class="screen active" id="screen-inicio">
     <div id="inicioBackupBanner"></div>
-    <div id="inicioTareasBanner"></div>
-    <div id="inicioDevolucionesBanner"></div>
+
+    <h2 class="section-title">Por hacer</h2>
+    <div id="inicioPendientes"></div>
+
     <h2 class="section-title">Resumen</h2>
     <div class="stat-row">
       <div class="stat-box">
@@ -42,109 +47,6 @@
         <div class="label">ÚLTIMA BITÁCORA</div>
       </div>
     </div>
-
-    <div class="card">
-      <div class="entry-block">
-        <div class="k">Copia de seguridad</div>
-        <div class="v backup-note">Todos tus datos se guardan solo en este teléfono. <b>Desinstalar la app también borra los datos</b> — exporta siempre una copia antes de desinstalar o cambiar de equipo.</div>
-      </div>
-      <div class="entry-block">
-        <div class="k">Protección contra borrado automático</div>
-        <p class="backup-note" id="storagePersistStatus">Verificando…</p>
-      </div>
-      <div class="entry-actions">
-        <button class="btn btn-secondary" id="btnExport">⬇ Exportar copia</button>
-        <button class="btn btn-secondary" id="btnImport">⬆ Restaurar copia</button>
-      </div>
-      <input type="file" id="importFile" accept="application/json" style="display:none">
-    </div>
-
-    <details class="manage-section" id="nubeCard">
-      <summary>☁ Respaldo en la nube (gratis)</summary>
-      <div style="margin-top:12px;">
-        <p class="backup-note" id="nubeResumen">Guarda una copia de todos tus datos (con fotos) en tu propia cuenta de Firebase, para no perderlos aunque se dañe o se pierda el celular.</p>
-
-        <div id="nubeConfigBox">
-          <p class="backup-note" style="margin-top:10px;"><b>Configuración (una sola vez, unos 10 minutos):</b></p>
-          <p class="backup-note">1. Entra a console.firebase.google.com con tu cuenta de Google → <b>Crear un proyecto</b> (el nombre es libre; desactiva Google Analytics).</p>
-          <p class="backup-note">2. Menú <b>Compilación → Authentication → Comenzar → Correo electrónico/contraseña</b> → actívalo → Guardar.</p>
-          <p class="backup-note">3. <b>Compilación → Firestore Database → Crear base de datos</b> → elige cualquier ubicación → modo <b>producción</b> → Habilitar.</p>
-          <p class="backup-note">4. En Firestore, pestaña <b>Reglas</b>: borra lo que haya, pega estas reglas y toca <b>Publicar</b>:</p>
-          <pre id="nubeReglas" style="white-space:pre-wrap;font-size:12px;background:var(--bg,#F0F2EC);border:1px solid #d5d9d0;border-radius:8px;padding:8px;user-select:all;">rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /respaldos/{uid}/{document=**} {
-      allow read, write: if request.auth != null
-                         && request.auth.uid == uid;
-    }
-  }
-}</pre>
-          <div class="entry-actions"><button type="button" class="btn btn-secondary" id="btnNubeCopiarReglas">Copiar reglas</button></div>
-          <p class="backup-note" style="margin-top:10px;">5. Engranaje ⚙ → <b>Configuración del proyecto</b> → sección "Tus apps" → ícono web <b>&lt;/&gt;</b> → ponle un nombre y registra (sin Hosting). Copia el bloque <b>firebaseConfig</b> y pégalo aquí:</p>
-          <div class="field">
-            <label for="nubeConfigInput">Configuración de Firebase</label>
-            <textarea id="nubeConfigInput" placeholder='const firebaseConfig = { apiKey: "...", projectId: "...", ... };'></textarea>
-          </div>
-          <button type="button" class="btn btn-primary btn-block" id="btnNubeGuardarConfig">Guardar configuración</button>
-        </div>
-
-        <div id="nubeLoginBox" style="display:none;">
-          <p class="backup-note" style="margin-top:10px;">Crea tu cuenta de respaldo (correo y contraseña de 6 o más caracteres). Si ya la creaste, inicia sesión. Anota bien la contraseña: si la olvidas puedes pedir un correo para cambiarla.</p>
-          <div class="field"><label for="nubeEmail">Correo</label><input type="email" id="nubeEmail" autocomplete="username"></div>
-          <div class="field"><label for="nubePass">Contraseña</label><input type="password" id="nubePass" autocomplete="current-password"></div>
-          <div class="entry-actions">
-            <button type="button" class="btn btn-primary" id="btnNubeEntrar">Iniciar sesión</button>
-            <button type="button" class="btn btn-secondary" id="btnNubeCrear">Crear cuenta</button>
-          </div>
-          <div class="entry-actions">
-            <button type="button" class="btn btn-secondary" id="btnNubeOlvide">Olvidé mi contraseña</button>
-            <button type="button" class="btn btn-danger" id="btnNubeQuitarConfig">Cambiar configuración</button>
-          </div>
-        </div>
-
-        <div id="nubeSesionBox" style="display:none;">
-          <p class="backup-note" id="nubeSesionInfo" style="margin-top:10px;"></p>
-          <div class="entry-actions">
-            <button type="button" class="btn btn-primary" id="btnNubeSubir">☁ Guardar en la nube</button>
-            <button type="button" class="btn btn-secondary" id="btnNubeBajar">⬇ Restaurar desde la nube</button>
-          </div>
-          <div class="entry-actions">
-            <button type="button" class="btn btn-danger" id="btnNubeSalir">Cerrar sesión</button>
-          </div>
-        </div>
-
-        <p class="backup-note" id="nubeStatus" style="margin-top:10px;"></p>
-      </div>
-    </details>
-
-    <details class="manage-section">
-      <summary>✨ Mejora de redacción con IA (opcional)</summary>
-      <div style="margin-top:12px;">
-        <p class="backup-note">Sin nada configurado, el botón "Mejorar" en la Bitácora solo hace una limpieza básica del texto (ortografía y orden). Si quieres que además redacte mejor de verdad, puedes conectar una clave gratuita de Google Gemini — no tiene costo ni pide tarjeta.</p>
-        <p class="backup-note" style="margin-top:8px;"><b>Cómo obtenerla:</b> entra a aistudio.google.com desde tu celular o computador, inicia sesión con tu cuenta de Google, busca "Get API key" y cópiala aquí abajo.</p>
-        <div class="field" style="margin-top:12px;">
-          <label for="geminiKeyInput">Clave de API de Gemini</label>
-          <input type="text" id="geminiKeyInput" placeholder="Pega tu clave aquí">
-        </div>
-        <div class="entry-actions">
-          <button type="button" class="btn btn-primary" id="btnGuardarGeminiKey">Guardar clave</button>
-          <button type="button" class="btn btn-danger" id="btnBorrarGeminiKey">Quitar</button>
-        </div>
-        <p class="backup-note" id="geminiKeyStatus" style="margin-top:10px;"></p>
-      </div>
-    </details>
-
-    <div class="card" style="margin-top:16px;">
-      <div class="entry-block">
-        <div class="k">🔔 Notificaciones de pendientes</div>
-        <p class="backup-note" id="notifStatus" style="margin-top:4px;">—</p>
-      </div>
-      <button type="button" class="btn btn-primary btn-block" id="btnActivarNotif">Activar notificaciones</button>
-      <p class="backup-note" style="margin-top:8px;">Importante: para que funcione, tu navegador tiene que estar abierto (aunque sea de fondo) al menos una vez ese día — no llegan si el teléfono está completamente apagado o sin abrir la app.</p>
-    </div>
-
-    <h2 class="section-title" id="roadmapTitle" style="margin-top:22px;">Próximos módulos</h2>
-    <div id="roadmapList"></div>
   </section>
 
   <!-- ---------- BITÁCORA ---------- -->
@@ -931,6 +833,130 @@ service cloud.firestore {
 
       <button type="submit" class="btn btn-primary btn-block">Guardar movimiento</button>
     </form>
+  </div>
+</div>
+
+<!-- ---------- MODAL: menú y ajustes ---------- -->
+<div class="modal-backdrop" id="menuModal">
+  <div class="modal-sheet">
+    <div class="modal-header">
+      <h3>Menú y ajustes</h3>
+      <button type="button" class="modal-close" id="closeMenuModal">✕</button>
+    </div>
+    <div class="card">
+      <div class="entry-block">
+        <div class="k">Copia de seguridad</div>
+        <div class="v backup-note">Todos tus datos se guardan solo en este teléfono. <b>Desinstalar la app también borra los datos</b> — exporta siempre una copia antes de desinstalar o cambiar de equipo.</div>
+      </div>
+      <div class="entry-block">
+        <div class="k">Protección contra borrado automático</div>
+        <p class="backup-note" id="storagePersistStatus">Verificando…</p>
+      </div>
+      <div class="entry-actions">
+        <button class="btn btn-secondary" id="btnExport">⬇ Exportar copia</button>
+        <button class="btn btn-secondary" id="btnImport">⬆ Restaurar copia</button>
+      </div>
+      <input type="file" id="importFile" accept="application/json" style="display:none">
+    </div>
+
+    <details class="manage-section" id="nubeCard">
+      <summary>☁ Respaldo en la nube e inicio de sesión (gratis)</summary>
+      <div style="margin-top:12px;">
+        <p class="backup-note" id="nubeResumen">Guarda una copia de todos tus datos (con fotos) en tu propia cuenta de Firebase, para no perderlos aunque se dañe o se pierda el celular.</p>
+
+        <div id="nubeConfigBox">
+          <p class="backup-note" style="margin-top:10px;"><b>Configuración (una sola vez, unos 10 minutos):</b></p>
+          <p class="backup-note">1. Entra a console.firebase.google.com con tu cuenta de Google → <b>Crear un proyecto</b> (el nombre es libre; desactiva Google Analytics).</p>
+          <p class="backup-note">2. Menú <b>Compilación → Authentication → Comenzar → Correo electrónico/contraseña</b> → actívalo → Guardar.</p>
+          <p class="backup-note">3. <b>Compilación → Firestore Database → Crear base de datos</b> → elige cualquier ubicación → modo <b>producción</b> → Habilitar.</p>
+          <p class="backup-note">4. En Firestore, pestaña <b>Reglas</b>: borra lo que haya, pega estas reglas y toca <b>Publicar</b>:</p>
+          <pre id="nubeReglas" style="white-space:pre-wrap;font-size:12px;background:var(--bg,#F0F2EC);border:1px solid #d5d9d0;border-radius:8px;padding:8px;user-select:all;">rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /respaldos/{uid}/{document=**} {
+      allow read, write: if request.auth != null
+                         && request.auth.uid == uid;
+    }
+  }
+}</pre>
+          <div class="entry-actions"><button type="button" class="btn btn-secondary" id="btnNubeCopiarReglas">Copiar reglas</button></div>
+          <p class="backup-note" style="margin-top:10px;">5. Engranaje ⚙ → <b>Configuración del proyecto</b> → sección "Tus apps" → ícono web <b>&lt;/&gt;</b> → ponle un nombre y registra (sin Hosting). Copia el bloque <b>firebaseConfig</b> y pégalo aquí:</p>
+          <div class="field">
+            <label for="nubeConfigInput">Configuración de Firebase</label>
+            <textarea id="nubeConfigInput" placeholder='const firebaseConfig = { apiKey: "...", projectId: "...", ... };'></textarea>
+          </div>
+          <button type="button" class="btn btn-primary btn-block" id="btnNubeGuardarConfig">Guardar configuración</button>
+        </div>
+
+        <div id="nubeLoginBox" style="display:none;">
+          <p class="backup-note" style="margin-top:10px;">Crea tu cuenta de respaldo (correo y contraseña de 6 o más caracteres). Si ya la creaste, inicia sesión. Anota bien la contraseña: si la olvidas puedes pedir un correo para cambiarla.</p>
+          <div class="field"><label for="nubeEmail">Correo</label><input type="email" id="nubeEmail" autocomplete="username"></div>
+          <div class="field"><label for="nubePass">Contraseña</label><input type="password" id="nubePass" autocomplete="current-password"></div>
+          <div class="entry-actions">
+            <button type="button" class="btn btn-primary" id="btnNubeEntrar">Iniciar sesión</button>
+            <button type="button" class="btn btn-secondary" id="btnNubeCrear">Crear cuenta</button>
+          </div>
+          <div class="entry-actions">
+            <button type="button" class="btn btn-secondary" id="btnNubeOlvide">Olvidé mi contraseña</button>
+            <button type="button" class="btn btn-danger" id="btnNubeQuitarConfig">Cambiar configuración</button>
+          </div>
+        </div>
+
+        <div id="nubeSesionBox" style="display:none;">
+          <p class="backup-note" id="nubeSesionInfo" style="margin-top:10px;"></p>
+          <div class="entry-actions">
+            <button type="button" class="btn btn-primary" id="btnNubeSubir">☁ Guardar en la nube</button>
+            <button type="button" class="btn btn-secondary" id="btnNubeBajar">⬇ Restaurar desde la nube</button>
+          </div>
+          <div class="entry-actions">
+            <button type="button" class="btn btn-danger" id="btnNubeSalir">Cerrar sesión</button>
+          </div>
+        </div>
+
+        <p class="backup-note" id="nubeStatus" style="margin-top:10px;"></p>
+      </div>
+    </details>
+
+    <details class="manage-section">
+      <summary>✨ Mejora de redacción con IA (opcional)</summary>
+      <div style="margin-top:12px;">
+        <p class="backup-note">Sin nada configurado, el botón "Mejorar" en la Bitácora solo hace una limpieza básica del texto (ortografía y orden). Si quieres que además redacte mejor de verdad, puedes conectar una clave gratuita de Google Gemini — no tiene costo ni pide tarjeta.</p>
+        <p class="backup-note" style="margin-top:8px;"><b>Cómo obtenerla:</b> entra a aistudio.google.com desde tu celular o computador, inicia sesión con tu cuenta de Google, busca "Get API key" y cópiala aquí abajo.</p>
+        <div class="field" style="margin-top:12px;">
+          <label for="geminiKeyInput">Clave de API de Gemini</label>
+          <input type="text" id="geminiKeyInput" placeholder="Pega tu clave aquí">
+        </div>
+        <div class="entry-actions">
+          <button type="button" class="btn btn-primary" id="btnGuardarGeminiKey">Guardar clave</button>
+          <button type="button" class="btn btn-danger" id="btnBorrarGeminiKey">Quitar</button>
+        </div>
+        <p class="backup-note" id="geminiKeyStatus" style="margin-top:10px;"></p>
+      </div>
+    </details>
+
+    <div class="card" style="margin-top:16px;">
+      <div class="entry-block">
+        <div class="k">🔔 Notificaciones de pendientes</div>
+        <p class="backup-note" id="notifStatus" style="margin-top:4px;">—</p>
+      </div>
+      <button type="button" class="btn btn-primary btn-block" id="btnActivarNotif">Activar notificaciones</button>
+      <p class="backup-note" style="margin-top:8px;">Importante: para que funcione, tu navegador tiene que estar abierto (aunque sea de fondo) al menos una vez ese día — no llegan si el teléfono está completamente apagado o sin abrir la app.</p>
+    </div>
+
+    <details class="manage-section">
+      <summary>❓ Ayuda</summary>
+      <div style="margin-top:12px;">
+        <p class="backup-note"><b>Cambiar de obra o crear una nueva:</b> toca el nombre de la obra en la barra azul de arriba.</p>
+        <p class="backup-note" style="margin-top:8px;"><b>Tus datos viven en este teléfono.</b> Si desinstalas la app se borran. Exporta una copia (o guárdala en la nube) cada semana, y antes de cualquier cambio grande.</p>
+        <p class="backup-note" style="margin-top:8px;"><b>Actualizar la app:</b> se actualiza sola al abrirla con internet. Si no ves los cambios, ciérrala por completo y ábrela de nuevo (a veces hay que hacerlo dos veces).</p>
+        <p class="backup-note" style="margin-top:8px;"><b>Pestañas:</b> la barra de abajo se desliza hacia los lados; hay más pestañas de las que se ven al principio.</p>
+        <p class="backup-note" style="margin-top:8px;"><b>Notificaciones:</b> solo llegan cuando abres la app (no hay aviso con la app cerrada).</p>
+      </div>
+    </details>
+
+    <h2 class="section-title" id="roadmapTitle" style="margin-top:22px;">Próximos módulos</h2>
+    <div id="roadmapList"></div>
+    <p class="backup-note" style="text-align:center;margin-top:18px;">Residente de Obra · versión <span id="appVersion">—</span></p>
   </div>
 </div>
 

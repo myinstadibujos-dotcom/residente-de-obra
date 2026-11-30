@@ -910,3 +910,34 @@ h2.section-title {
 .dev-plazo { font-size: 0.8rem; color: var(--navy); margin-top: 3px; }
 .dev-plazo.vencida { color: #D00000; font-weight: 700; }
 .dev-card.dev-vencida { border-left: 5px solid #D00000; }
+
+/* ---------- Menú en el encabezado ---------- */
+.app-header-right { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.app-header-menu {
+  background: rgba(255,255,255,0.12); border: none; color: #fff;
+  width: 44px; height: 44px; border-radius: 8px; font-size: 1.6rem; line-height: 1; cursor: pointer;
+}
+.app-header-menu:active { background: rgba(255,255,255,0.25); }
+
+/* ---------- Inicio: por hacer ---------- */
+.pend-row {
+  display: flex; align-items: center; gap: 10px; background: #fff;
+  border: 1px solid var(--border); border-left: 5px solid var(--turf);
+  border-radius: var(--radius); padding: 10px 12px; margin-bottom: 8px; cursor: pointer;
+}
+.pend-row.vencida { border-left-color: #D00000; }
+.pend-row.proxima { border-left-color: var(--orange); }
+.pend-row .pend-txt { flex: 1; min-width: 0; }
+.pend-row .pend-tit { font-weight: 600; font-size: 0.95rem; overflow-wrap: anywhere; }
+.pend-row .pend-sub { font-size: 0.78rem; color: var(--ink-soft); margin-top: 2px; }
+.pend-row .pend-sub.vencida { color: #D00000; font-weight: 700; }
+.pend-row .pend-sub.proxima { color: var(--orange-dark); font-weight: 600; }
+.pend-check {
+  flex-shrink: 0; width: 42px; height: 42px; border-radius: 50%;
+  border: 2px solid var(--turf); background: #fff; color: var(--turf-dark);
+  font-size: 1.2rem; cursor: pointer;
+}
+.pend-check:active { background: var(--turf); color: #fff; }
+.pend-aviso { border-left-color: var(--navy); }
+.pend-aviso.rojo { border-left-color: #D00000; }
+.pend-flecha { color: var(--ink-soft); font-size: 1.2rem; flex-shrink: 0; }
