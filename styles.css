@@ -941,3 +941,11 @@ h2.section-title {
 .pend-aviso { border-left-color: var(--navy); }
 .pend-aviso.rojo { border-left-color: #D00000; }
 .pend-flecha { color: var(--ink-soft); font-size: 1.2rem; flex-shrink: 0; }
+
+/* ---------- Vencido = rojo intenso ---------- */
+.item-card.tarea-vencida { border-left: 6px solid #D00000 !important; background: #FFF4F3; }
+.item-card.tarea-vencida .entry-date { color: #9B0000; }
+.item-card.tarea-vencida .entry-meta { color: #D00000; font-weight: 600; }
+.pend-row.vencida { border-left: 6px solid #D00000; background: #FFF4F3; }
+.pend-row.vencida .pend-tit { color: #9B0000; }
+.dev-card.dev-vencida { border-left-width: 6px; background: #FFF4F3; }

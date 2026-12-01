@@ -1788,7 +1788,7 @@ async function renderTareasScreen() {
   const proximas = todas.filter((t) => calcularUrgencia(t) === "proxima");
   document.getElementById("tareasStats").innerHTML = `
     <div class="stat-row">
-      <div class="stat-box" style="border-left-color: var(--orange);"><div class="num" style="color:var(--orange-dark);">${vencidas.length}</div><div class="label">VENCIDAS</div></div>
+      <div class="stat-box" style="border-left-color: #D00000;"><div class="num" style="color:#D00000;">${vencidas.length}</div><div class="label">VENCIDAS</div></div>
       <div class="stat-box" style="border-left-color: #2E6E8E;"><div class="num" style="color:#2E6E8E;">${proximas.length}</div><div class="label">PRÓXIMAS A VENCER</div></div>
     </div>`;
 
@@ -1832,11 +1832,11 @@ async function renderTareasScreen() {
 function renderTareaCard(t, obraNombre) {
   const urgencia = calcularUrgencia(t);
   const prioMeta = PRIORIDADES_TAREA.find((p) => p.value === t.prioridad) || PRIORIDADES_TAREA[1];
-  const urgenciaBorde = urgencia === "vencida" ? "var(--orange)" : urgencia === "proxima" ? "#2E6E8E" : urgencia === "completada" ? "var(--ink-soft)" : "var(--turf)";
-  const urgenciaTexto = urgencia === "vencida" ? "⚠ Vencida" : urgencia === "proxima" ? "⏰ Próxima a vencer" : urgencia === "completada" ? "✓ Completada" : "";
+  const urgenciaBorde = urgencia === "vencida" ? "#D00000" : urgencia === "proxima" ? "#2E6E8E" : urgencia === "completada" ? "var(--ink-soft)" : "var(--turf)";
+  const urgenciaTexto = urgencia === "vencida" ? `<span class="agotado-badge" style="margin:0;">⚠ VENCIDA</span>` : urgencia === "proxima" ? "⏰ Próxima a vencer" : urgencia === "completada" ? "✓ Completada" : "";
 
   return `
-  <div class="entry item-card" data-id="${t.id}" style="border-left-color:${urgenciaBorde};">
+  <div class="entry item-card ${urgencia === "vencida" ? "tarea-vencida" : ""}" data-id="${t.id}" style="border-left-color:${urgenciaBorde};">
     <div class="entry-head">
       <div>
         <div class="entry-date" style="${urgencia === "completada" ? "text-decoration:line-through; color:var(--ink-soft);" : ""}">${escapeHtml(t.titulo)}</div>
@@ -5796,7 +5796,7 @@ form.addEventListener("submit", async (e) => {
 });
 
 // ---------- Copia de seguridad ----------
-const APP_VERSION = "v34";
+const APP_VERSION = "v35";
 const BACKUP_STORES = ["obras", "bitacora", "inv_items", "inv_movs", "personal", "asistencia", "nomina_pagos", "maq_equipos", "maq_usos", "caja_movs", "pedidos", "dias_trabajados", "cargos", "tareas", "categorias_inventario", "unidades_inventario", "actividades_inventario", "devoluciones", "deudas"];
 
 document.getElementById("btnExport").addEventListener("click", async () => {
