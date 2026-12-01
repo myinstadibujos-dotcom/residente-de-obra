@@ -17,7 +17,7 @@ let currentObraId = null;
 // ---------- IndexedDB ----------
 function openDB() {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open("controlObraDB", 16);
+    const req = indexedDB.open("controlObraDB", 17);
     req.onupgradeneeded = (e) => {
       const _db = e.target.result;
       const txn = e.target.transaction;
@@ -97,6 +97,9 @@ function openDB() {
         actInv.createIndex("nombre", "nombre", { unique: false });
       }
 
+      if (!_db.objectStoreNames.contains("deudas")) {
+        _db.createObjectStore("deudas", { keyPath: "id", autoIncrement: true });
+      }
       if (!_db.objectStoreNames.contains("devoluciones")) {
         const dev = _db.createObjectStore("devoluciones", { keyPath: "id", autoIncrement: true });
         dev.createIndex("fechaLimite", "fechaLimite", { unique: false });
@@ -104,7 +107,7 @@ function openDB() {
 
       // Índice obraId en los stores que se filtran por obra activa (se agrega
       // tanto si el store se acaba de crear arriba como si ya existía de antes).
-      ["bitacora", "inv_items", "personal", "maq_equipos", "caja_movs", "pedidos", "nomina_pagos", "dias_trabajados", "cargos", "tareas", "categorias_inventario", "unidades_inventario", "actividades_inventario", "devoluciones"].forEach((storeName) => {
+      ["bitacora", "inv_items", "personal", "maq_equipos", "caja_movs", "pedidos", "nomina_pagos", "dias_trabajados", "cargos", "tareas", "categorias_inventario", "unidades_inventario", "actividades_inventario", "devoluciones", "deudas"].forEach((storeName) => {
         if (_db.objectStoreNames.contains(storeName)) {
           const store = txn.objectStore(storeName);
           if (!store.indexNames.contains("obraId")) {
@@ -156,7 +159,7 @@ function setSetting(key, value) {
 }
 
 // ---------- Obras (proyectos) ----------
-const OBRA_SCOPED_STORES = ["bitacora", "inv_items", "personal", "maq_equipos", "caja_movs", "pedidos", "nomina_pagos", "dias_trabajados", "cargos", "tareas", "categorias_inventario", "unidades_inventario", "actividades_inventario", "devoluciones"];
+const OBRA_SCOPED_STORES = ["bitacora", "inv_items", "personal", "maq_equipos", "caja_movs", "pedidos", "nomina_pagos", "dias_trabajados", "cargos", "tareas", "categorias_inventario", "unidades_inventario", "actividades_inventario", "devoluciones", "deudas"];
 
 const CATEGORIAS_INVENTARIO_DEFAULT = ["Materiales", "Herramientas", "Equipo menor"];
 const UNIDADES_INVENTARIO_DEFAULT = ["Bultos", "kg", "Ton", "m³", "m²", "m", "Unidades", "Galones", "Litros", "Rollos", "Cajas", "Pares", "Juegos", "Varillas"];
@@ -296,6 +299,10 @@ async function deleteObraCascade(obraId) {
   const unidInv = (await getAllFromStore("unidades_inventario")).filter((r) => r.obraId === obraId);
   const unidInvStore = tx("unidades_inventario", "readwrite");
   unidInv.forEach((u) => unidInvStore.delete(u.id));
+
+  const deus = (await getAllFromStore("deudas")).filter((r) => r.obraId === obraId);
+  const deuStore = tx("deudas", "readwrite");
+  deus.forEach((d) => deuStore.delete(d.id));
 
   const devs = (await getAllFromStore("devoluciones")).filter((r) => r.obraId === obraId);
   const devStore = tx("devoluciones", "readwrite");
@@ -1193,6 +1200,8 @@ function goToScreen(name) {
   if (name === "pedidos") renderPedidosScreen();
   document.getElementById("btnNewDevolucion").style.display = name === "devoluciones" ? "flex" : "none";
   if (name === "devoluciones") renderDevolucionesScreen();
+  document.getElementById("btnNewDeuda").style.display = name === "deudas" ? "flex" : "none";
+  if (name === "deudas") renderDeudasScreen();
   if (name === "herramientas" && !window._herramientasInit) {
     renderConvCategorias();
     renderConvUnidades();
@@ -2194,6 +2203,286 @@ devForm.addEventListener("submit", async (e) => {
 // Los avisos de Inicio ahora son el panel "Por hacer" (ver renderInicioPendientes).
 async function renderInicioDevolucionesBanner() { return renderInicioPendientes(); }
 
+// ---------- Deudas (por concepto de ... a X persona) ----------
+function getAllDeudas() {
+  return new Promise((resolve, reject) => {
+    const req = tx("deudas", "readonly").index("obraId").getAll(currentObraId);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = (e) => reject(e);
+  });
+}
+function saveDeuda(d) {
+  return new Promise((resolve, reject) => {
+    const store = tx("deudas", "readwrite");
+    const req = d.id ? store.put(d) : store.add(d);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = (e) => reject(e);
+  });
+}
+function deleteDeuda(id) {
+  return new Promise((resolve, reject) => {
+    const req = tx("deudas", "readwrite").delete(id);
+    req.onsuccess = () => resolve();
+    req.onerror = (e) => reject(e);
+  });
+}
+function saldoDeuda(d) {
+  const abonado = (d.abonos || []).reduce((t, a) => t + (a.monto || 0), 0);
+  return Math.max(0, Math.round((d.monto || 0) - abonado));
+}
+// Deja el estado (pendiente/pagada) acorde a los abonos.
+function recalcularEstadoDeuda(d) {
+  if (saldoDeuda(d) <= 0) {
+    d.estado = "pagada";
+    const ult = (d.abonos || []).map((a) => a.fecha).sort().pop();
+    d.fechaPago = ult || hoyLocalISO();
+  } else {
+    d.estado = "pendiente";
+    delete d.fechaPago;
+  }
+}
+
+let deudasTipo = "debo"; // "debo" | "me_deben"
+
+function renderDeudaCard(d, pagada) {
+  const saldo = saldoDeuda(d);
+  const vencida = !pagada && d.fechaLimite && diasHastaFecha(d.fechaLimite) < 0;
+  const tel = (d.telefono || "").replace(/[^\d+]/g, "");
+  const abonos = (d.abonos || []).map((a, i) => `
+    <div class="mov-row"><div>${formatFechaLarga(a.fecha)}${a.nota ? " · " + escapeHtml(a.nota) : ""}</div>
+    <div style="display:flex;gap:8px;align-items:center;"><span class="mov-type entrada">${formatCOP(a.monto)}</span>
+    <button type="button" class="clima-quitar" style="width:32px;height:32px;" data-action="deu-quitar" data-id="${d.id}" data-i="${i}" aria-label="Quitar abono">✕</button></div></div>`).join("");
+  const plazo = pagada || !d.fechaLimite ? "" : (() => {
+    const n = diasHastaFecha(d.fechaLimite);
+    return n < 0 ? `⚠ Vencida hace ${-n} día${-n === 1 ? "" : "s"}` : n === 0 ? "⏰ Se paga hoy" : n === 1 ? "⏰ Se paga mañana" : `Pagar antes del ${formatFechaLarga(d.fechaLimite)}`;
+  })();
+  const verbo = d.tipo === "me_deben" ? "Cobré" : "Abonar";
+  return `
+  <div class="entry dev-card ${vencida ? "dev-vencida" : ""}" data-id="${d.id}">
+    <div class="entry-head">
+      <div>
+        <div class="entry-date">${escapeHtml(d.concepto)}</div>
+        <div class="entry-meta">${pagada ? "👤 " + escapeHtml(d.persona) + " · " : ""}${pagada ? "Pagada el " + formatFechaLarga(d.fechaPago) + " · Total " + formatCOP(d.monto) : "Saldo <b>" + formatCOP(saldo) + "</b> de " + formatCOP(d.monto)}</div>
+        ${plazo ? `<div class="dev-plazo ${vencida ? "vencida" : ""}">${plazo}</div>` : ""}
+      </div>
+      <div>${pagada ? `<span class="chip sel-presente" style="pointer-events:none;padding:5px 10px;font-size:0.72rem;">Pagada</span>` : `<button type="button" class="btn btn-primary dev-ok" data-action="deu-abonar" data-id="${d.id}">💵 ${verbo}</button>`}</div>
+    </div>
+    <div class="entry-body">
+      <div class="entry-block"><div class="k">${d.tipo === "me_deben" ? "Quién me debe" : "A quién se le debe"}</div><div class="v">${escapeHtml(d.persona)}${d.telefono ? " · " + escapeHtml(d.telefono) : ""}</div></div>
+      <div class="entry-block"><div class="k">Fecha de la deuda</div><div class="v">${formatFechaLarga(d.fecha)}</div></div>
+      ${d.nota ? `<div class="entry-block"><div class="k">Nota</div><div class="v">${escapeHtml(d.nota)}</div></div>` : ""}
+      ${abonos ? `<div class="entry-block"><div class="k">Abonos / pagos</div>${abonos}</div>` : ""}
+      <div class="entry-actions">
+        ${tel ? `<a class="btn btn-secondary" href="tel:${tel}" style="text-decoration:none;">📞 Llamar</a>` : ""}
+        <button type="button" class="btn btn-secondary" data-action="deu-edit" data-id="${d.id}">Editar</button>
+        <button type="button" class="btn btn-danger" data-action="deu-del" data-id="${d.id}">Eliminar</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+async function renderDeudasScreen() {
+  const todas = await getAllDeudas();
+  const pend = todas.filter((d) => d.estado !== "pagada");
+  const totalDebo = pend.filter((d) => d.tipo !== "me_deben").reduce((t, d) => t + saldoDeuda(d), 0);
+  const totalMeDeben = pend.filter((d) => d.tipo === "me_deben").reduce((t, d) => t + saldoDeuda(d), 0);
+  const nDebo = pend.filter((d) => d.tipo !== "me_deben").length;
+  const nMeDeben = pend.filter((d) => d.tipo === "me_deben").length;
+
+  document.getElementById("deuStats").innerHTML = `
+    <div class="stat-row">
+      <div class="stat-box" style="border-left-color:#D00000;"><div class="num" style="color:#D00000;font-size:1.15rem;">${formatCOP(totalDebo)}</div><div class="label">YO DEBO</div></div>
+      <div class="stat-box"><div class="num" style="font-size:1.15rem;">${formatCOP(totalMeDeben)}</div><div class="label">ME DEBEN</div></div>
+    </div>
+    <div class="chip-select" id="deuTipoFiltro" style="margin-bottom:12px;">
+      <div class="chip ${deudasTipo === "debo" ? "selected sel-presente" : ""}" data-value="debo">Yo debo (${nDebo})</div>
+      <div class="chip ${deudasTipo === "me_deben" ? "selected sel-presente" : ""}" data-value="me_deben">Me deben (${nMeDeben})</div>
+    </div>`;
+  document.querySelectorAll("#deuTipoFiltro .chip").forEach((ch) => ch.addEventListener("click", () => { deudasTipo = ch.dataset.value; renderDeudasScreen(); }));
+
+  const delTipo = (d) => (deudasTipo === "me_deben") === (d.tipo === "me_deben");
+  const lista = pend.filter(delTipo);
+  const pagadas = todas.filter((d) => d.estado === "pagada" && delTipo(d)).sort((a, b) => (b.fechaPago || "").localeCompare(a.fechaPago || ""));
+  const listEl = document.getElementById("deuList");
+
+  if (!todas.filter(delTipo).length) {
+    listEl.innerHTML = `<div class="empty-state"><div class="big">💸</div><p>${deudasTipo === "debo" ? "No tienes deudas registradas." : "Nadie te debe nada registrado."}<br>Toca el botón + para agregar una.</p></div>`;
+    return;
+  }
+
+  const grupos = {};
+  lista.forEach((d) => {
+    const k = normTxt(d.persona) || "sin-nombre";
+    (grupos[k] = grupos[k] || { nombre: d.persona || "Sin nombre", items: [] }).items.push(d);
+  });
+  let html = !lista.length ? `<div class="empty-state"><div class="big">✅</div><p>No hay deudas pendientes en esta lista.</p></div>` : "";
+  Object.values(grupos).sort(compararNombres).forEach((g) => {
+    g.items.sort((a, b) => (a.fechaLimite || "9999").localeCompare(b.fechaLimite || "9999") || (a.fecha || "").localeCompare(b.fecha || ""));
+    const sub = g.items.reduce((t, d) => t + saldoDeuda(d), 0);
+    html += `<div class="asistencia-group-title">👤 ${escapeHtml(g.nombre)} · ${formatCOP(sub)}</div>` + g.items.map((d) => renderDeudaCard(d, false)).join("");
+  });
+  if (pagadas.length) html += `<details class="manage-section"><summary>Ya pagadas (${pagadas.length})</summary><div style="margin-top:12px;">${pagadas.map((d) => renderDeudaCard(d, true)).join("")}</div></details>`;
+  listEl.innerHTML = html;
+
+  listEl.querySelectorAll(".entry-head").forEach((hd) => hd.addEventListener("click", () => hd.parentElement.classList.toggle("open")));
+  const on = (sel, fn) => listEl.querySelectorAll(`[data-action='${sel}']`).forEach((b) => b.addEventListener("click", (ev) => { ev.stopPropagation(); fn(parseInt(b.dataset.id, 10), b); }));
+  on("deu-abonar", openAbonoModal);
+  on("deu-edit", openEditDeudaModal);
+  on("deu-del", async (id) => {
+    if (!confirm("¿Eliminar esta deuda y todos sus abonos?")) return;
+    await deleteDeuda(id);
+    showToast("Eliminada");
+    refrescarDeudas();
+  });
+  on("deu-quitar", async (id, b) => {
+    if (!confirm("¿Quitar este abono?")) return;
+    const d = (await getAllDeudas()).find((x) => x.id === id);
+    d.abonos.splice(parseInt(b.dataset.i, 10), 1);
+    recalcularEstadoDeuda(d);
+    await saveDeuda(d);
+    showToast("Abono quitado");
+    refrescarDeudas();
+  });
+}
+function refrescarDeudas() { renderDeudasScreen(); renderInicioPendientes(); }
+
+// ----- modal de la deuda -----
+const deuModal = document.getElementById("deuModal");
+const deuForm = document.getElementById("deuForm");
+let editingDeudaId = null;
+let deuTipoForm = "debo";
+let deuPersonasConocidas = [];
+
+function setDeuTipoForm(t) {
+  deuTipoForm = t;
+  document.querySelectorAll("#deuTipoChips .chip").forEach((c) => c.classList.toggle("selected", c.dataset.value === t));
+  document.querySelectorAll("#deuTipoChips .chip").forEach((c) => c.classList.toggle("sel-presente", c.dataset.value === t));
+  document.getElementById("deu-persona-label").textContent = t === "me_deben" ? "¿Quién te debe?" : "¿A quién le debes?";
+}
+document.querySelectorAll("#deuTipoChips .chip").forEach((c) => c.addEventListener("click", () => setDeuTipoForm(c.dataset.value)));
+
+async function cargarListasDeu() {
+  const todas = await getAllDeudas();
+  const vistas = {}, conceptos = {};
+  [...todas].sort((a, b) => (b.id || 0) - (a.id || 0)).forEach((d) => {
+    const k = normTxt(d.persona);
+    if (k) {
+      if (!vistas[k]) vistas[k] = { nombre: d.persona, telefono: d.telefono || "" };
+      else if (!vistas[k].telefono && d.telefono) vistas[k].telefono = d.telefono;
+    }
+    const kc = normTxt(d.concepto);
+    if (kc && !conceptos[kc]) conceptos[kc] = d.concepto;
+  });
+  deuPersonasConocidas = Object.values(vistas).sort(compararNombres);
+  document.getElementById("deu-personas").innerHTML = deuPersonasConocidas.map((p) => `<option value="${escapeHtml(p.nombre)}"></option>`).join("");
+  document.getElementById("deu-conceptos").innerHTML = Object.values(conceptos).sort((a, b) => a.localeCompare(b, "es")).map((x) => `<option value="${escapeHtml(x)}"></option>`).join("");
+}
+
+async function openNewDeudaModal() {
+  editingDeudaId = null;
+  deuForm.reset();
+  document.getElementById("deuModalTitle").textContent = "Nueva deuda";
+  document.getElementById("deu-fecha").value = hoyLocalISO();
+  setDeuTipoForm(deudasTipo);
+  await cargarListasDeu();
+  deuModal.classList.add("open");
+}
+async function openEditDeudaModal(id) {
+  const d = (await getAllDeudas()).find((x) => x.id === id);
+  if (!d) return;
+  editingDeudaId = id;
+  await cargarListasDeu();
+  document.getElementById("deuModalTitle").textContent = "Editar deuda";
+  setDeuTipoForm(d.tipo === "me_deben" ? "me_deben" : "debo");
+  document.getElementById("deu-concepto").value = d.concepto || "";
+  document.getElementById("deu-persona").value = d.persona || "";
+  document.getElementById("deu-telefono").value = d.telefono || "";
+  document.getElementById("deu-monto").value = d.monto ?? "";
+  document.getElementById("deu-fecha").value = d.fecha || hoyLocalISO();
+  document.getElementById("deu-fechaLimite").value = d.fechaLimite || "";
+  document.getElementById("deu-nota").value = d.nota || "";
+  deuModal.classList.add("open");
+}
+function closeDeuModal() { deuModal.classList.remove("open"); }
+document.getElementById("btnNewDeuda").addEventListener("click", openNewDeudaModal);
+document.getElementById("closeDeuModal").addEventListener("click", closeDeuModal);
+deuModal.addEventListener("click", (e) => { if (e.target === deuModal) closeDeuModal(); });
+document.getElementById("deu-persona").addEventListener("input", (e) => {
+  const p = deuPersonasConocidas.find((x) => normTxt(x.nombre) === normTxt(e.target.value));
+  const tel = document.getElementById("deu-telefono");
+  if (p && p.telefono && !tel.value) tel.value = p.telefono;
+});
+
+deuForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const concepto = document.getElementById("deu-concepto").value.trim().replace(/\s+/g, " ");
+  let persona = document.getElementById("deu-persona").value.trim().replace(/\s+/g, " ");
+  const monto = parseFloat(document.getElementById("deu-monto").value);
+  if (!concepto || !persona) { showToast("Falta el concepto y la persona"); return; }
+  if (!(monto > 0)) { showToast("Pon un valor mayor a cero"); return; }
+  const igual = buscarSimilares(persona, deuPersonasConocidas).find((r) => r.tipo === "igual");
+  if (igual) persona = igual.item.nombre;
+  const previo = editingDeudaId ? (await getAllDeudas()).find((x) => x.id === editingDeudaId) : null;
+  const d = {
+    ...(previo || { estado: "pendiente", abonos: [] }),
+    obraId: currentObraId,
+    tipo: deuTipoForm,
+    concepto,
+    persona,
+    telefono: document.getElementById("deu-telefono").value.trim(),
+    monto,
+    fecha: document.getElementById("deu-fecha").value || hoyLocalISO(),
+    fechaLimite: document.getElementById("deu-fechaLimite").value || null,
+    nota: document.getElementById("deu-nota").value.trim(),
+  };
+  if (editingDeudaId) d.id = editingDeudaId;
+  recalcularEstadoDeuda(d);
+  await saveDeuda(d);
+  deudasTipo = d.tipo;
+  closeDeuModal();
+  showToast("Guardada");
+  refrescarDeudas();
+});
+
+// ----- modal de abono -----
+const abonoModal = document.getElementById("abonoModal");
+let abonoDeudaId = null;
+async function openAbonoModal(id) {
+  const d = (await getAllDeudas()).find((x) => x.id === id);
+  if (!d) return;
+  abonoDeudaId = id;
+  const saldo = saldoDeuda(d);
+  document.getElementById("abonoTitulo").textContent = d.tipo === "me_deben" ? "Registrar cobro" : "Registrar abono";
+  document.getElementById("abonoInfo").innerHTML = `<b>${escapeHtml(d.concepto)}</b><br>${escapeHtml(d.persona)} · Saldo: <b>${formatCOP(saldo)}</b>`;
+  document.getElementById("abono-monto").value = saldo;
+  document.getElementById("abono-monto").max = saldo;
+  document.getElementById("abono-fecha").value = hoyLocalISO();
+  document.getElementById("abono-nota").value = "";
+  abonoModal.classList.add("open");
+}
+function closeAbonoModal() { abonoModal.classList.remove("open"); }
+document.getElementById("closeAbonoModal").addEventListener("click", closeAbonoModal);
+abonoModal.addEventListener("click", (e) => { if (e.target === abonoModal) closeAbonoModal(); });
+document.getElementById("btnAbonoTodo").addEventListener("click", async () => {
+  const d = (await getAllDeudas()).find((x) => x.id === abonoDeudaId);
+  if (d) document.getElementById("abono-monto").value = saldoDeuda(d);
+});
+document.getElementById("abonoForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const d = (await getAllDeudas()).find((x) => x.id === abonoDeudaId);
+  if (!d) return;
+  const monto = parseFloat(document.getElementById("abono-monto").value);
+  const saldo = saldoDeuda(d);
+  if (!(monto > 0)) { showToast("Pon un valor mayor a cero"); return; }
+  if (monto > saldo) { showToast(`No puede ser mayor al saldo (${formatCOP(saldo)})`); return; }
+  d.abonos = [...(d.abonos || []), { fecha: document.getElementById("abono-fecha").value || hoyLocalISO(), monto, nota: document.getElementById("abono-nota").value.trim() }];
+  recalcularEstadoDeuda(d);
+  await saveDeuda(d);
+  closeAbonoModal();
+  showToast(d.estado === "pagada" ? "Deuda pagada completa ✔" : `Quedan ${formatCOP(saldoDeuda(d))} por pagar`);
+  refrescarDeudas();
+});
+
 // ---------- Tareas: banner en Inicio + notificaciones ----------
 async function renderInicioTareasBanner() { return renderInicioPendientes(); }
 
@@ -2244,6 +2533,23 @@ async function renderInicioPendientes() {
       </div>`;
     }).join("");
     if (devs.length > LIM_DEVS) html += `<button type="button" class="btn btn-secondary btn-block" data-go="devoluciones" style="margin-bottom:10px;">Ver las ${devs.length} devoluciones →</button>`;
+  }
+
+  // Deudas (de todas las obras)
+  const deudasPend = (await getAllFromStore("deudas")).filter((d) => d.estado !== "pagada");
+  const debo = deudasPend.filter((d) => d.tipo !== "me_deben");
+  const meDeben = deudasPend.filter((d) => d.tipo === "me_deben");
+  if (debo.length || meDeben.length) {
+    html += `<div class="asistencia-group-title">💸 Deudas</div>`;
+    if (debo.length) {
+      const venc = debo.filter((d) => d.fechaLimite && diasHastaFecha(d.fechaLimite) < 0).length;
+      html += `<div class="pend-row pend-aviso rojo" data-go="deudas"><div class="pend-txt"><div class="pend-tit">Debes ${formatCOP(debo.reduce((t, d) => t + saldoDeuda(d), 0))}</div>
+        <div class="pend-sub ${venc ? "vencida" : ""}">${debo.length} deuda${debo.length > 1 ? "s" : ""}${venc ? ` · ⚠ ${venc} vencida${venc > 1 ? "s" : ""}` : ""}</div></div><span class="pend-flecha">›</span></div>`;
+    }
+    if (meDeben.length) {
+      html += `<div class="pend-row pend-aviso" data-go="deudas"><div class="pend-txt"><div class="pend-tit">Te deben ${formatCOP(meDeben.reduce((t, d) => t + saldoDeuda(d), 0))}</div>
+        <div class="pend-sub">${meDeben.length} cuenta${meDeben.length > 1 ? "s" : ""} por cobrar</div></div><span class="pend-flecha">›</span></div>`;
+    }
   }
 
   // Avisos de esta obra
@@ -2626,6 +2932,9 @@ async function renderItemList() {
   listEl.querySelectorAll("[data-action='delete-item']").forEach((btn) => {
     btn.addEventListener("click", (ev) => { ev.stopPropagation(); handleDeleteItem(parseInt(btn.dataset.id)); });
   });
+  listEl.querySelectorAll("[data-action='edit-mov']").forEach((btn) => {
+    btn.addEventListener("click", (ev) => { ev.stopPropagation(); openEditMovModal(parseInt(btn.dataset.id, 10)); });
+  });
   listEl.querySelectorAll("[data-action='add-mov']").forEach((btn) => {
     btn.addEventListener("click", (ev) => { ev.stopPropagation(); openMovModal(parseInt(btn.dataset.id)); });
   });
@@ -2696,14 +3005,17 @@ async function renderItemCard(item, abrir) {
   const isLow = !agotado && item.minimo != null && item.minimo !== "" && item.stock <= parseFloat(item.minimo);
   const movs = await getMovsForItem(item.id);
   const movRows = movs.length
-    ? movs.slice(0, 15).map((m) => `
+    ? movs.slice(0, 40).map((m) => `
         <div class="mov-row">
           <div>
             <span class="mov-type ${m.tipo}">${m.tipo === "entrada" ? "⬇ Entrada" : "⬆ Salida"} · ${m.cantidad} ${item.unidad}</span>
             ${m.actividad ? `<div class="mov-act">🔧 ${escapeHtml(m.actividad)}</div>` : ""}
             ${m.nota ? `<div class="mov-nota">${escapeHtml(m.nota)}</div>` : ""}
           </div>
-          <div class="mov-date">${formatFechaLarga(m.fecha)}</div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <div class="mov-date">${formatFechaLarga(m.fecha)}</div>
+            ${esMovDeBitacora(m) ? `<span title="Viene de la Bitácora" style="font-size:1.05rem;">📖</span>` : `<button type="button" class="clima-quitar" style="width:36px;height:36px;color:var(--navy);" data-action="edit-mov" data-id="${m.id}" aria-label="Editar movimiento">✎</button>`}
+          </div>
         </div>`).join("")
     : `<div class="mov-nota" style="padding:8px 0;">Sin movimientos registrados todavía.</div>`;
 
@@ -2968,39 +3280,97 @@ itemForm.addEventListener("submit", async (e) => {
 const movModal = document.getElementById("movModal");
 const movForm = document.getElementById("movForm");
 
+let editingMovId = null;   // si no es null, el modal está editando este movimiento
+let movEditando = null;    // copia del movimiento antes de editarlo
+
+const redondearStock = (n) => Math.round(n * 1000) / 1000;
+const efectoMov = (m) => (m.tipo === "entrada" ? m.cantidad : -m.cantidad);
+// Las entradas que crea un registro de Bitácora se corrigen desde la Bitácora.
+const esMovDeBitacora = (m) => m.origen === "bitacora" || String(m.nota || "").startsWith("Recibido — registro de Bitácora");
+
 function openMovModal(itemId) {
+  editingMovId = null;
+  movEditando = null;
   movTargetItemId = itemId;
   movForm.reset();
-  document.getElementById("m-fecha").value = new Date().toISOString().slice(0, 10);
+  document.getElementById("movModalTitle").textContent = "Registrar movimiento";
+  document.getElementById("btnMovEliminar").style.display = "none";
+  document.getElementById("m-actividad").value = "";
+  document.getElementById("m-fecha").value = hoyLocalISO();
   document.querySelectorAll("#movTipoChips .chip").forEach((c) => c.classList.toggle("selected", c.dataset.value === "entrada"));
   actualizarCampoActividadMov();
   movModal.classList.add("open");
 }
 
-// La actividad se pide solo cuando el material SALE (se gasta/usa).
-function actualizarCampoActividadMov() {
-  const tipo = document.querySelector("#movTipoChips .chip.selected")?.dataset.value || "entrada";
-  document.getElementById("m-actividad-field").style.display = tipo === "salida" ? "block" : "none";
-  if (tipo === "salida") pintarSugerenciasActividad();
+async function openEditMovModal(movId) {
+  const m = await getMov(movId);
+  if (!m) return;
+  if (esMovDeBitacora(m)) {
+    alert("Este movimiento lo creó un registro de la Bitácora.\n\nPara corregirlo, abre ese registro en la Bitácora y cambia la cantidad en \"Materiales recibidos\"; el inventario se ajusta solo.");
+    return;
+  }
+  editingMovId = movId;
+  movEditando = m;
+  movTargetItemId = m.itemId;
+  movForm.reset();
+  document.getElementById("movModalTitle").textContent = "Editar movimiento";
+  document.getElementById("btnMovEliminar").style.display = "block";
+  document.querySelectorAll("#movTipoChips .chip").forEach((c) => c.classList.toggle("selected", c.dataset.value === m.tipo));
+  document.getElementById("m-cantidad").value = m.cantidad;
+  document.getElementById("m-fecha").value = m.fecha;
+  document.getElementById("m-nota").value = m.nota || "";
+  document.getElementById("m-actividad").value = "";
+  await actualizarCampoActividadMov(m.actividadId);
+  // Si la actividad ya no está en la lista, se deja escrita como "nueva" para no perderla.
+  if (m.tipo === "salida" && m.actividad && !(await getAllActividades()).some((a) => a.id === m.actividadId)) {
+    document.getElementById("m-actividad-sel").value = "__nueva__";
+    document.getElementById("m-actividad").value = m.actividad;
+    actualizarActividadNuevaBox();
+  }
+  movModal.classList.add("open");
 }
 
+// La actividad se pide solo cuando el material SALE (se gasta/usa).
+async function actualizarCampoActividadMov(selId) {
+  const tipo = document.querySelector("#movTipoChips .chip.selected")?.dataset.value || "entrada";
+  document.getElementById("m-actividad-field").style.display = tipo === "salida" ? "block" : "none";
+  if (tipo === "salida") await llenarSelectActividades(selId);
+}
+
+// Lista desplegable con TODAS las actividades guardadas (A–Z) + "Nueva actividad".
+async function llenarSelectActividades(selId) {
+  const sel = document.getElementById("m-actividad-sel");
+  const previo = sel.value;
+  const acts = await getAllActividades();
+  sel.innerHTML = `<option value="">— Elige la actividad —</option>` +
+    acts.map((a) => `<option value="${a.id}">${escapeHtml(a.nombre)}</option>`).join("") +
+    `<option value="__nueva__">➕ Nueva actividad…</option>`;
+  if (selId != null && acts.some((a) => a.id === selId)) sel.value = String(selId);
+  else if (previo && [...sel.options].some((o) => o.value === previo)) sel.value = previo;
+  else if (!acts.length) sel.value = "__nueva__";
+  actualizarActividadNuevaBox();
+}
+function actualizarActividadNuevaBox() {
+  const nueva = document.getElementById("m-actividad-sel").value === "__nueva__";
+  document.getElementById("m-actividad-nueva-box").style.display = nueva ? "block" : "none";
+  if (nueva) pintarSugerenciasActividad();
+}
+document.getElementById("m-actividad-sel").addEventListener("change", actualizarActividadNuevaBox);
+
+// Mientras escribe una actividad nueva, avisa si ya existe una igual o parecida (y deja elegirla).
 async function pintarSugerenciasActividad() {
   const box = document.getElementById("m-actividad-sug");
   const txt = document.getElementById("m-actividad").value.trim();
-  const todas = await getAllActividades();
-  let lista, titulo;
-  if (!txt) {
-    lista = [...todas].sort((a, b) => (b.ultimoUso || "").localeCompare(a.ultimoUso || "")).slice(0, 8);
-    titulo = lista.length ? "Usadas antes (toca para elegir):" : "Aún no tienes actividades. Escribe la primera y se guardará en tu lista.";
-  } else {
-    const r = buscarSimilares(txt, todas).slice(0, 6);
-    lista = r.map((x) => x.item);
-    titulo = r.some((x) => x.tipo === "igual") ? "✓ Ya está en tu lista" : lista.length ? "¿Es una de estas? (toca para usarla)" : "✚ Actividad nueva: se agregará a tu lista";
-  }
-  box.innerHTML = `<div class="act-sug-titulo">${titulo}</div>` + lista.map((a) => `<button type="button" class="act-chip" data-nombre="${escapeHtml(a.nombre)}">${escapeHtml(a.nombre)}</button>`).join("");
+  if (!txt) { box.innerHTML = ""; return; }
+  const r = buscarSimilares(txt, await getAllActividades()).slice(0, 6);
+  if (!r.length) { box.innerHTML = `<div class="act-sug-titulo">✚ Se guardará como actividad nueva</div>`; return; }
+  const igual = r.some((x) => x.tipo === "igual");
+  box.innerHTML = `<div class="act-sug-titulo">${igual ? "⚠ Esta actividad ya existe. Toca para elegirla:" : "¿Es una de estas? Toca para elegirla:"}</div>` +
+    r.map((x) => `<button type="button" class="act-chip" data-id="${x.item.id}">${escapeHtml(x.item.nombre)}</button>`).join("");
   box.querySelectorAll(".act-chip").forEach((b) => b.addEventListener("click", () => {
-    document.getElementById("m-actividad").value = b.dataset.nombre;
-    pintarSugerenciasActividad();
+    document.getElementById("m-actividad-sel").value = b.dataset.id;
+    document.getElementById("m-actividad").value = "";
+    actualizarActividadNuevaBox();
   }));
 }
 document.getElementById("m-actividad").addEventListener("input", pintarSugerenciasActividad);
@@ -3020,38 +3390,66 @@ movForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const tipo = document.querySelector("#movTipoChips .chip.selected")?.dataset.value || "entrada";
   const cantidad = parseFloat(document.getElementById("m-cantidad").value) || 0;
+  if (!(cantidad > 0)) { showToast("Pon una cantidad mayor a cero"); return; }
   const item = await getItem(movTargetItemId);
   if (!item) return;
 
-  if (tipo === "salida" && cantidad > item.stock) {
-    if (!confirm(`Esto dejará el stock en negativo (tienes ${item.stock} ${item.unidad}). ¿Continuar de todos modos?`)) return;
+  // Si se está editando, primero se quita el efecto del movimiento viejo y luego se aplica el nuevo.
+  const stockBase = editingMovId ? item.stock - efectoMov(movEditando) : item.stock;
+  const stockNuevo = redondearStock(stockBase + (tipo === "entrada" ? cantidad : -cantidad));
+  if (tipo === "salida" && stockNuevo < 0) {
+    if (!confirm(`Esto dejará el stock en negativo (quedaría en ${stockNuevo} ${item.unidad}). ¿Continuar de todos modos?`)) return;
   }
 
   const fechaMov = document.getElementById("m-fecha").value;
   let act = null;
   if (tipo === "salida") {
-    const txtAct = document.getElementById("m-actividad").value.trim();
-    if (!txtAct && !confirm("No dijiste para qué actividad es esta salida.\n\n¿Guardarla sin actividad?")) {
-      document.getElementById("m-actividad").focus();
+    const sel = document.getElementById("m-actividad-sel");
+    if (sel.value === "__nueva__") {
+      const txt = document.getElementById("m-actividad").value.trim().replace(/\s+/g, " ");
+      if (!txt) { showToast("Escribe el nombre de la nueva actividad"); document.getElementById("m-actividad").focus(); return; }
+      const sim = buscarSimilares(txt, await getAllActividades());
+      const par = sim.find((r) => r.tipo === "parecido" && r.score >= 50);
+      if (!sim.some((r) => r.tipo === "igual") && par &&
+          confirm(`Ya tienes una actividad parecida: "${par.item.nombre}".\n\nAceptar = usar "${par.item.nombre}"\nCancelar = crear "${txt}" como actividad nueva`)) {
+        act = await asegurarActividad(par.item.nombre, fechaMov);
+      } else {
+        act = await asegurarActividad(txt, fechaMov);
+      }
+    } else if (sel.value) {
+      const a = (await getAllActividades()).find((x) => x.id === parseInt(sel.value, 10));
+      if (a) { a.ultimoUso = fechaMov; await saveActividad(a); act = a; }
+    } else if (!confirm("No elegiste para qué actividad es esta salida.\n\n¿Guardarla sin actividad?")) {
+      sel.focus();
       return;
     }
-    if (txtAct) act = await asegurarActividad(txtAct, fechaMov);
   }
 
-  await addMov({
-    itemId: movTargetItemId,
-    tipo,
-    cantidad,
-    fecha: fechaMov,
-    nota: document.getElementById("m-nota").value.trim(),
-    ...(act ? { actividadId: act.id, actividad: act.nombre } : {}),
-  });
+  const mov = { ...(editingMovId ? movEditando : {}), itemId: movTargetItemId, tipo, cantidad, fecha: fechaMov, nota: document.getElementById("m-nota").value.trim() };
+  delete mov.actividadId;
+  delete mov.actividad;
+  if (act) { mov.actividadId = act.id; mov.actividad = act.nombre; }
+  if (editingMovId) await putIntoStore("inv_movs", mov);
+  else await addMov(mov);
 
-  item.stock = tipo === "entrada" ? item.stock + cantidad : item.stock - cantidad;
+  item.stock = stockNuevo;
   await saveItem(item);
 
   closeMovModal();
-  showToast("Movimiento guardado");
+  showToast(editingMovId ? "Movimiento corregido" : "Movimiento guardado");
+  invAbrirId = movTargetItemId;
+  renderItemList();
+});
+
+document.getElementById("btnMovEliminar").addEventListener("click", async () => {
+  if (!editingMovId) return;
+  if (!confirm("¿Eliminar este movimiento?\n\nEl stock del material se corrige solo.")) return;
+  const item = await getItem(movEditando.itemId);
+  await deleteMov(editingMovId);
+  if (item) { item.stock = redondearStock(item.stock - efectoMov(movEditando)); await saveItem(item); }
+  closeMovModal();
+  showToast("Movimiento eliminado");
+  invAbrirId = movEditando.itemId;
   renderItemList();
 });
 
@@ -3197,6 +3595,10 @@ async function renderAsistenciaScreen() {
 
     listEl.innerHTML = seccion("🎓 Profesional / Técnico", profesionales) + seccion("👷 Mano de obra", manoObra);
 
+    listEl.querySelectorAll("[data-action='edit-worker-fila']").forEach((btn) => {
+      btn.addEventListener("click", () => openEditWorkerModal(parseInt(btn.dataset.id, 10)));
+    });
+
     listEl.querySelectorAll(".estado-chip").forEach((chip) => {
       chip.addEventListener("click", async () => {
         const workerId = parseInt(chip.dataset.workerId);
@@ -3240,7 +3642,10 @@ function renderWorkerRow(worker, registro) {
         <div class="worker-name">${escapeHtml(worker.nombre)}</div>
         ${worker.cargo ? `<div class="worker-cargo">${escapeHtml(worker.cargo)}</div>` : ""}
       </div>
-      ${worker.telefono ? `<a href="tel:${escapeHtml(worker.telefono.replace(/\s+/g, ""))}" class="icon-btn" style="text-decoration:none; display:flex; align-items:center; justify-content:center;" title="Llamar">📞</a>` : ""}
+      <div style="display:flex;gap:6px;">
+        ${worker.telefono ? `<a href="tel:${escapeHtml(worker.telefono.replace(/\s+/g, ""))}" class="icon-btn" style="text-decoration:none; display:flex; align-items:center; justify-content:center;" title="Llamar">📞</a>` : ""}
+        <button type="button" class="icon-btn" data-action="edit-worker-fila" data-id="${worker.id}" title="Editar trabajador" aria-label="Editar trabajador">✎</button>
+      </div>
     </div>
     <div class="chip-select" style="margin-top:8px;">${chips}</div>
     <div class="field" style="margin-top:10px; margin-bottom:0;">
@@ -4819,7 +5224,7 @@ async function aplicarMatRec(filas, fecha) {
       item.id = await saveItem(item);
     }
     creados[item.nombre.trim().toLowerCase()] = item;
-    const movId = await addMov({ itemId: item.id, tipo: "entrada", cantidad: r.cantidad, fecha, nota: "Recibido — registro de Bitácora" });
+    const movId = await addMov({ itemId: item.id, tipo: "entrada", cantidad: r.cantidad, fecha, nota: "Recibido — registro de Bitácora", origen: "bitacora" });
     const fresco = await getItem(item.id);
     fresco.stock = fresco.stock + r.cantidad;
     await saveItem(fresco);
@@ -5391,8 +5796,8 @@ form.addEventListener("submit", async (e) => {
 });
 
 // ---------- Copia de seguridad ----------
-const APP_VERSION = "v32";
-const BACKUP_STORES = ["obras", "bitacora", "inv_items", "inv_movs", "personal", "asistencia", "nomina_pagos", "maq_equipos", "maq_usos", "caja_movs", "pedidos", "dias_trabajados", "cargos", "tareas", "categorias_inventario", "unidades_inventario", "actividades_inventario", "devoluciones"];
+const APP_VERSION = "v34";
+const BACKUP_STORES = ["obras", "bitacora", "inv_items", "inv_movs", "personal", "asistencia", "nomina_pagos", "maq_equipos", "maq_usos", "caja_movs", "pedidos", "dias_trabajados", "cargos", "tareas", "categorias_inventario", "unidades_inventario", "actividades_inventario", "devoluciones", "deudas"];
 
 document.getElementById("btnExport").addEventListener("click", async () => {
   const data = { exportado: new Date().toISOString() };

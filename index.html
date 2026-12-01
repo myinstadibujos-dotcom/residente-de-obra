@@ -229,6 +229,12 @@
     <div id="devList"></div>
   </section>
 
+  <section class="screen" id="screen-deudas">
+    <h2 class="section-title">Deudas</h2>
+    <div id="deuStats"></div>
+    <div id="deuList"></div>
+  </section>
+
   <section class="screen" id="screen-pedidos">
     <h2 class="section-title">Pedidos de material</h2>
     <div id="pedidosStats"></div>
@@ -371,6 +377,7 @@
 <button class="btn-fab" id="btnNewEquipo" title="Nuevo equipo" style="display:none;">+</button>
 <button class="btn-fab" id="btnNewCaja" title="Nuevo movimiento" style="display:none;">+</button>
 <button class="btn-fab" id="btnNewPedido" title="Nuevo pedido" style="display:none;">+</button>
+<button class="btn-fab" id="btnNewDeuda" title="Nueva deuda" style="display:none;">+</button>
 <button class="btn-fab" id="btnNewDevolucion" title="Algo que debo devolver" style="display:none;">+</button>
 <button class="btn-fab" id="btnNewDia" title="Nuevo día trabajado" style="display:none;">+</button>
 <button class="btn-fab" id="btnNewTarea" title="Nueva tarea" style="display:none;">+</button>
@@ -402,6 +409,9 @@
   </button>
   <button class="nav-item" data-screen="devoluciones">
     <span class="ico">🔁</span><span class="lbl">Devolver</span>
+  </button>
+  <button class="nav-item" data-screen="deudas">
+    <span class="ico">💸</span><span class="lbl">Deudas</span>
   </button>
   <button class="nav-item" data-screen="dias">
     <span class="ico">📅</span><span class="lbl">Días</span>
@@ -636,12 +646,16 @@
       </div>
 
       <div class="field" id="m-actividad-field" style="display:none;">
-        <label for="m-actividad">¿Para qué actividad? (se guarda en tu lista)</label>
-        <input type="text" id="m-actividad" placeholder="Ej: Acero para pedestales" autocomplete="off">
-        <div id="m-actividad-sug" class="act-sug"></div>
+        <label for="m-actividad-sel">¿Para qué actividad?</label>
+        <select id="m-actividad-sel"></select>
+        <div id="m-actividad-nueva-box" style="display:none;margin-top:10px;">
+          <input type="text" id="m-actividad" placeholder="Nombre de la actividad nueva. Ej: Acero para pedestales" autocomplete="off">
+          <div id="m-actividad-sug" class="act-sug"></div>
+        </div>
       </div>
 
       <button type="submit" class="btn btn-primary btn-block">Guardar movimiento</button>
+      <button type="button" class="btn btn-danger btn-block" id="btnMovEliminar" style="display:none;margin-top:10px;">Eliminar este movimiento</button>
     </form>
   </div>
 </div>
@@ -957,6 +971,84 @@ service cloud.firestore {
     <h2 class="section-title" id="roadmapTitle" style="margin-top:22px;">Próximos módulos</h2>
     <div id="roadmapList"></div>
     <p class="backup-note" style="text-align:center;margin-top:18px;">Residente de Obra · versión <span id="appVersion">—</span></p>
+  </div>
+</div>
+
+<!-- ---------- MODAL: deudas ---------- -->
+<div class="modal-backdrop" id="deuModal">
+  <div class="modal-sheet">
+    <div class="modal-header">
+      <h3 id="deuModalTitle">Nueva deuda</h3>
+      <button type="button" class="modal-close" id="closeDeuModal">✕</button>
+    </div>
+    <form id="deuForm">
+      <div class="field">
+        <div class="chip-select" id="deuTipoChips">
+          <div class="chip selected sel-presente" data-value="debo">Yo debo</div>
+          <div class="chip" data-value="me_deben">Me deben</div>
+        </div>
+      </div>
+      <div class="field">
+        <label for="deu-concepto">Por concepto de</label>
+        <input type="text" id="deu-concepto" list="deu-conceptos" placeholder="Ej: Almuerzo del personal, transporte de material" required autocomplete="off">
+        <datalist id="deu-conceptos"></datalist>
+      </div>
+      <div class="field">
+        <label for="deu-persona" id="deu-persona-label">¿A quién le debes?</label>
+        <input type="text" id="deu-persona" list="deu-personas" placeholder="Nombre de la persona o empresa" required autocomplete="off">
+        <datalist id="deu-personas"></datalist>
+      </div>
+      <div class="field">
+        <label for="deu-telefono">Teléfono</label>
+        <input type="tel" id="deu-telefono" placeholder="Opcional" inputmode="tel">
+      </div>
+      <div class="field">
+        <label for="deu-monto">Valor ($)</label>
+        <input type="number" id="deu-monto" min="0" step="any" inputmode="numeric" required>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="deu-fecha">Fecha de la deuda</label>
+          <input type="date" id="deu-fecha" required>
+        </div>
+        <div class="field">
+          <label for="deu-fechaLimite">Pagar antes del</label>
+          <input type="date" id="deu-fechaLimite">
+        </div>
+      </div>
+      <div class="field">
+        <label for="deu-nota">Nota</label>
+        <input type="text" id="deu-nota" placeholder="Opcional">
+      </div>
+      <button type="submit" class="btn btn-primary btn-block">Guardar deuda</button>
+    </form>
+  </div>
+</div>
+
+<!-- ---------- MODAL: abono a una deuda ---------- -->
+<div class="modal-backdrop" id="abonoModal">
+  <div class="modal-sheet">
+    <div class="modal-header">
+      <h3 id="abonoTitulo">Registrar abono</h3>
+      <button type="button" class="modal-close" id="closeAbonoModal">✕</button>
+    </div>
+    <p class="backup-note" id="abonoInfo" style="margin-bottom:12px;"></p>
+    <form id="abonoForm">
+      <div class="field">
+        <label for="abono-monto">Valor ($)</label>
+        <input type="number" id="abono-monto" min="0" step="any" inputmode="numeric" required>
+      </div>
+      <button type="button" class="btn btn-secondary btn-block" id="btnAbonoTodo" style="margin-bottom:12px;">Pagar el saldo completo</button>
+      <div class="field">
+        <label for="abono-fecha">Fecha</label>
+        <input type="date" id="abono-fecha" required>
+      </div>
+      <div class="field">
+        <label for="abono-nota">Nota</label>
+        <input type="text" id="abono-nota" placeholder="Opcional (Ej: transferencia, efectivo)">
+      </div>
+      <button type="submit" class="btn btn-primary btn-block">Guardar</button>
+    </form>
   </div>
 </div>
 
