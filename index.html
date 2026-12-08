@@ -66,6 +66,7 @@
       </div>
       <div class="sugerencias-box" id="invSugerencias"></div>
     </div>
+    <div class="inv-filtros" id="invCatChips"></div>
     <button type="button" class="btn btn-secondary btn-block" id="btnActividades" style="margin-bottom:14px;">📋 Actividades de obra (qué material se usó en cada una)</button>
     <div id="itemList"></div>
 
@@ -559,6 +560,26 @@
         <input type="number" id="i-minimo" min="0" step="any" placeholder="Opcional">
       </div>
 
+      <div class="field">
+        <label for="i-pesoMetro">Peso por metro lineal (kg/m) — solo acero</label>
+        <input type="number" id="i-pesoMetro" min="0" step="any" placeholder="Opcional. Ej: 0.56 para 3/8&quot;">
+        <select id="i-pesoPreset" style="margin-top:8px;">
+          <option value="">O elige el diámetro de la varilla…</option>
+          <option value="0.248">#2 · 1/4" · 0.248 kg/m</option>
+          <option value="0.56">#3 · 3/8" · 0.56 kg/m</option>
+          <option value="0.994">#4 · 1/2" · 0.994 kg/m</option>
+          <option value="1.552">#5 · 5/8" · 1.552 kg/m</option>
+          <option value="2.235">#6 · 3/4" · 2.235 kg/m</option>
+          <option value="3.042">#7 · 7/8" · 3.042 kg/m</option>
+          <option value="3.973">#8 · 1" · 3.973 kg/m</option>
+        </select>
+        <div class="hint" id="i-peso-hint" style="font-size:0.78rem;color:var(--ink-soft);margin-top:6px;"></div>
+      </div>
+      <div class="field" id="i-largo-box" style="display:none;">
+        <label for="i-largoUnidad">Largo de cada unidad (metros)</label>
+        <input type="number" id="i-largoUnidad" min="0" step="any" placeholder="Ej: 6 o 12 (cada varilla)">
+      </div>
+
       <button type="submit" class="btn btn-primary btn-block">Guardar material</button>
     </form>
   </div>
@@ -640,6 +661,22 @@
         </div>
       </div>
 
+      <div class="field" id="m-acero-field" style="display:none;">
+        <label>⚖ Peso del acero (para sacar los kg)</label>
+        <div class="field-row">
+          <div class="field">
+            <label for="m-pesoMetro" style="font-size:0.75rem;">Peso por metro (kg/m)</label>
+            <input type="number" id="m-pesoMetro" min="0" step="any" placeholder="Ej: 0.56">
+          </div>
+          <div class="field" id="m-largo-box">
+            <label for="m-largoUnidad" style="font-size:0.75rem;">Largo de cada unidad (m)</label>
+            <input type="number" id="m-largoUnidad" min="0" step="any" placeholder="Ej: 6 o 12">
+          </div>
+        </div>
+        <div class="hint" id="m-peso-hint" style="font-size:0.78rem;color:var(--ink-soft);"></div>
+        <div id="m-kg-info" style="font-weight:700;color:var(--turf-dark);margin-top:4px;"></div>
+      </div>
+
       <div class="field">
         <label for="m-nota">Nota</label>
         <input type="text" id="m-nota" placeholder="Ej: Entregado por proveedor X / Usado en cimentación">
@@ -651,6 +688,14 @@
         <div id="m-actividad-nueva-box" style="display:none;margin-top:10px;">
           <input type="text" id="m-actividad" placeholder="Nombre de la actividad nueva. Ej: Acero para pedestales" autocomplete="off">
           <div id="m-actividad-sug" class="act-sug"></div>
+        </div>
+        <div id="m-ejec-box" style="display:none;margin-top:12px;">
+          <label>Cantidad realizada de esa actividad (opcional)</label>
+          <div class="field-row">
+            <input type="number" id="m-ejec-cant" min="0" step="any" placeholder="Ej: 15">
+            <input type="text" id="m-ejec-unidad" list="m-ejec-unidades" placeholder="Unidad: und, m³, zapatas" autocomplete="off">
+          </div>
+          <datalist id="m-ejec-unidades"></datalist>
         </div>
       </div>
 

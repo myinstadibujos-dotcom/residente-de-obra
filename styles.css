@@ -949,3 +949,13 @@ h2.section-title {
 .pend-row.vencida { border-left: 6px solid #D00000; background: #FFF4F3; }
 .pend-row.vencida .pend-tit { color: #9B0000; }
 .dev-card.dev-vencida { border-left-width: 6px; background: #FFF4F3; }
+
+/* ---------- Filtros de categoría en Inventario ---------- */
+.inv-filtros { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 10px; -webkit-overflow-scrolling: touch; }
+.filtro-chip {
+  flex-shrink: 0; white-space: nowrap; border: 1.5px solid var(--border); border-radius: 20px;
+  background: #fff; color: var(--ink-soft); padding: 8px 14px; font-size: 0.84rem; cursor: pointer;
+}
+.filtro-chip.selected { background: var(--turf); border-color: var(--turf); color: #fff; font-weight: 600; }
+.filtro-chip.rojo { border-color: #D00000; color: #D00000; }
+.filtro-chip.rojo.selected { background: #D00000; color: #fff; }

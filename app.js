@@ -2859,6 +2859,7 @@ async function printEntry(id) {
 let invRenderSeq = 0;   // evita que un dibujo viejo pise a uno más nuevo
 let invAbrirId = null;  // material que debe abrirse y mostrarse al terminar de dibujar
 let invSoloId = null;   // si se eligió una sugerencia del buscador, solo se muestra ese
+let invCatFiltro = "__todas__"; // "__todas__" | "__agotados__" | "__sin__" | nombre de categoría
 
 function resaltarTxt(nombre, q) {
   // Pone en negrita la parte que coincide con lo escrito (sin tildes ni mayúsculas).
@@ -2882,6 +2883,7 @@ async function renderItemList() {
     (lowItems.length ? `<div class="low-stock-banner">⚠ ${lowItems.length} material${lowItems.length > 1 ? "es" : ""} por debajo del stock mínimo: ${lowItems.map((i) => escapeHtml(i.nombre)).join(", ")}.</div>` : "");
 
   if (!items.length) {
+    document.getElementById("invCatChips").innerHTML = "";
     listEl.innerHTML = `
       <div class="empty-state">
         <div class="big">🧱</div>
@@ -2905,8 +2907,24 @@ async function renderItemList() {
 
   const categorias = await getAllCategoriasInventario();
   if (seq !== invRenderSeq) return;
+
+  // Filtro por categoría (botones)
+  const nombresCat = categorias.map((c) => c.nombre).sort((x, y) => compararNombres({ nombre: x }, { nombre: y }));
+  const sinCat = (it) => !it.categoria || !nombresCat.includes(it.categoria);
+  if (!["__todas__", "__agotados__", "__sin__"].includes(invCatFiltro) && !nombresCat.includes(invCatFiltro)) invCatFiltro = "__todas__";
+  const chips = [{ v: "__todas__", t: `Todas (${items.length})` }];
+  nombresCat.forEach((n) => chips.push({ v: n, t: `${n} (${items.filter((it) => it.categoria === n).length})` }));
+  if (items.some(sinCat)) chips.push({ v: "__sin__", t: `Sin categoría (${items.filter(sinCat).length})` });
+  if (agotados.length) chips.push({ v: "__agotados__", t: `🚫 Agotados (${agotados.length})`, rojo: true });
+  const chipsEl = document.getElementById("invCatChips");
+  chipsEl.innerHTML = chips.map((ch) => `<button type="button" class="filtro-chip ${ch.v === invCatFiltro ? "selected" : ""} ${ch.rojo ? "rojo" : ""}" data-v="${escapeHtml(ch.v)}">${escapeHtml(ch.t)}</button>`).join("");
+  chipsEl.querySelectorAll(".filtro-chip").forEach((b) => b.addEventListener("click", () => { invCatFiltro = b.dataset.v; renderItemList(); }));
+  if (invCatFiltro === "__agotados__") visibles = visibles.filter((it) => it.stock <= 0);
+  else if (invCatFiltro === "__sin__") visibles = visibles.filter(sinCat);
+  else if (invCatFiltro !== "__todas__") visibles = visibles.filter((it) => it.categoria === invCatFiltro);
+
   if (!visibles.length) {
-    listEl.innerHTML = `<div class="empty-state"><div class="big">🔍</div><p>No encontré materiales con "${escapeHtml(q)}".<br>Revisa cómo lo escribiste o toca ✕ para ver todo.</p></div>`;
+    listEl.innerHTML = `<div class="empty-state"><div class="big">🔍</div><p>No encontré materiales${q ? ` con "${escapeHtml(q)}"` : ""} en este filtro.<br>Prueba con otra categoría, o toca ✕ y "Todas" para ver todo.</p></div>`;
     return;
   }
 
@@ -3009,7 +3027,8 @@ async function renderItemCard(item, abrir) {
         <div class="mov-row">
           <div>
             <span class="mov-type ${m.tipo}">${m.tipo === "entrada" ? "⬇ Entrada" : "⬆ Salida"} · ${m.cantidad} ${item.unidad}</span>
-            ${m.actividad ? `<div class="mov-act">🔧 ${escapeHtml(m.actividad)}</div>` : ""}
+            ${m.kg != null ? `<div class="mov-act" style="color:var(--turf-dark);">⚖ ≈ ${fmtKg(m.kg)}</div>` : ""}
+            ${m.actividad ? `<div class="mov-act">🔧 ${escapeHtml(m.actividad)}${m.cantEjecutada != null ? ` · realizado: ${redondear2(m.cantEjecutada)} ${escapeHtml(m.unidadEjecutada || "")}` : ""}</div>` : ""}
             ${m.nota ? `<div class="mov-nota">${escapeHtml(m.nota)}</div>` : ""}
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
@@ -3029,6 +3048,7 @@ async function renderItemCard(item, abrir) {
       </div>
       <div style="text-align:right;">
         <div class="item-stock-tag">${item.stock} ${item.unidad}</div>
+        ${calcKg(item, item.stock) != null ? `<div style="font-size:0.74rem;color:var(--turf-dark);font-weight:600;">≈ ${fmtKg(calcKg(item, item.stock))}</div>` : ""}
         <span class="entry-caret">▾</span>
       </div>
     </div>
@@ -3215,7 +3235,7 @@ function openNewItemModal() {
   itemForm.reset();
   document.getElementById("itemModalTitle").textContent = "Nuevo material";
   populateCategoriaInventarioSelect();
-  populateUnidadInventarioSelect();
+  populateUnidadInventarioSelect().then(actualizarCajaAcero);
   itemModal.classList.add("open");
 }
 
@@ -3231,6 +3251,11 @@ async function openEditItemModal(id) {
   await populateUnidadInventarioSelect(item.unidad || "");
   document.getElementById("i-stock").value = item.stock;
   document.getElementById("i-minimo").value = item.minimo ?? "";
+  document.getElementById("i-pesoMetro").value = item.pesoMetro ?? "";
+  document.getElementById("i-largoUnidad").value = item.largoUnidad ?? "";
+  document.getElementById("i-pesoPreset").value = "";
+  pesoSugeridoMsg = "";
+  actualizarCajaAcero();
   itemModal.classList.add("open");
 }
 
@@ -3239,7 +3264,31 @@ document.getElementById("btnNewItem").addEventListener("click", openNewItemModal
 document.getElementById("closeItemModal").addEventListener("click", closeItemModal);
 itemModal.addEventListener("click", (e) => { if (e.target === itemModal) closeItemModal(); });
 
+let pesoSugeridoMsg = "";
+function actualizarCajaAcero() {
+  const peso = parseFloat(document.getElementById("i-pesoMetro").value);
+  const unidad = document.getElementById("i-unidad").value;
+  const porUnidad = peso > 0 && !esUnidadMetro(unidad) && normTxt(unidad) !== "kg";
+  document.getElementById("i-largo-box").style.display = porUnidad ? "block" : "none";
+  let t = pesoSugeridoMsg;
+  if (peso > 0 && esUnidadMetro(unidad)) t += ` Cada metro pesa ${peso} kg: al sacar material verás también los kg.`;
+  else if (porUnidad) t += ` Como lo manejas por "${unidad}", escribe cuántos metros mide cada una para poder calcular los kg.`;
+  document.getElementById("i-peso-hint").textContent = t.trim();
+}
+function sugerirPesoDesdeNombre(nombre) {
+  const inp = document.getElementById("i-pesoMetro");
+  if (inp.value !== "") return;
+  const p = pesoSugeridoPorNombre(nombre);
+  if (p) { inp.value = p.kg; pesoSugeridoMsg = `Sugerido para ${p.pulg}" (#${p.num}). Ajústalo si el tuyo es distinto.`; actualizarCajaAcero(); }
+}
+document.getElementById("i-pesoMetro").addEventListener("input", () => { pesoSugeridoMsg = ""; actualizarCajaAcero(); });
+document.getElementById("i-unidad").addEventListener("change", actualizarCajaAcero);
+document.getElementById("i-pesoPreset").addEventListener("change", (e) => {
+  if (e.target.value) { document.getElementById("i-pesoMetro").value = e.target.value; pesoSugeridoMsg = ""; actualizarCajaAcero(); }
+});
+
 document.getElementById("i-nombre").addEventListener("input", (e) => {
+  sugerirPesoDesdeNombre(e.target.value);
   if (editingItemId && normTxt(e.target.value) === normTxt(editingItemNombreOriginal)) {
     document.getElementById("i-sugerencias").classList.remove("visible");
     return;
@@ -3268,6 +3317,8 @@ itemForm.addEventListener("submit", async (e) => {
     unidad: document.getElementById("i-unidad").value,
     stock: parseFloat(document.getElementById("i-stock").value) || 0,
     minimo: document.getElementById("i-minimo").value !== "" ? parseFloat(document.getElementById("i-minimo").value) : null,
+    pesoMetro: parseFloat(document.getElementById("i-pesoMetro").value) > 0 ? parseFloat(document.getElementById("i-pesoMetro").value) : null,
+    largoUnidad: parseFloat(document.getElementById("i-largoUnidad").value) > 0 ? parseFloat(document.getElementById("i-largoUnidad").value) : null,
   };
   if (editingItemId) item.id = editingItemId;
   await saveItem(item);
@@ -3280,6 +3331,39 @@ itemForm.addEventListener("submit", async (e) => {
 const movModal = document.getElementById("movModal");
 const movForm = document.getElementById("movForm");
 
+// ---------- Acero: peso por metro lineal y kg ----------
+const ACERO_PESOS = [
+  { pulg: "1/4", num: 2, kg: 0.248 }, { pulg: "3/8", num: 3, kg: 0.56 }, { pulg: "1/2", num: 4, kg: 0.994 },
+  { pulg: "5/8", num: 5, kg: 1.552 }, { pulg: "3/4", num: 6, kg: 2.235 }, { pulg: "7/8", num: 7, kg: 3.042 },
+  { pulg: "1", num: 8, kg: 3.973 }, { pulg: "1 1/8", num: 9, kg: 5.06 }, { pulg: "1 1/4", num: 10, kg: 6.404 },
+  { pulg: "1 3/8", num: 11, kg: 7.907 }, { pulg: "1 3/4", num: 14, kg: 11.38 }, { pulg: "2 1/4", num: 18, kg: 20.24 },
+];
+function esNombreAcero(n) { return /acero|varilla|hierro|corrugad|refuerzo|flej|estribo/.test(normTxt(n)); }
+// Si el nombre trae el diámetro (3/8, 1/2, #4...), devuelve su peso estándar por metro.
+function pesoSugeridoPorNombre(nombre) {
+  if (!esNombreAcero(nombre)) return null;
+  const raw = String(nombre || "").toLowerCase().replace(/["″”“']/g, "");
+  const orden = [...ACERO_PESOS].sort((a, b) => b.pulg.length - a.pulg.length);
+  for (const p of orden) {
+    if (p.pulg === "1") continue;
+    if (new RegExp("(^|[^0-9/])" + p.pulg.replace("/", "\\/") + "(?![0-9/])").test(raw)) return p;
+  }
+  const m = raw.match(/(?:#|n[°º]\s?|no\.?\s?)(\d{1,2})(?![\d\/])/);
+  return m ? ACERO_PESOS.find((x) => x.num === parseInt(m[1], 10)) || null : null;
+}
+function esUnidadMetro(u) { return ["m", "ml", "mt", "mts", "metro", "metros", "metro lineal", "metros lineales"].includes(normTxt(u)); }
+// kg de una cantidad: por metros directos o por unidades de cierto largo (varillas de 6 m, 12 m...).
+function calcKg(it, cantidad) {
+  const peso = parseFloat(it.pesoMetro);
+  if (!(peso > 0) || !(cantidad > 0)) return null;
+  const u = normTxt(it.unidad);
+  if (u === "kg" || u === "ton") return null;
+  if (esUnidadMetro(it.unidad)) return Math.round(cantidad * peso * 100) / 100;
+  const largo = parseFloat(it.largoUnidad);
+  return largo > 0 ? Math.round(cantidad * largo * peso * 100) / 100 : null;
+}
+const fmtKg = (kg) => `${kg.toLocaleString("es-CO", { maximumFractionDigits: 2 })} kg`;
+
 let editingMovId = null;   // si no es null, el modal está editando este movimiento
 let movEditando = null;    // copia del movimiento antes de editarlo
 
@@ -3288,16 +3372,50 @@ const efectoMov = (m) => (m.tipo === "entrada" ? m.cantidad : -m.cantidad);
 // Las entradas que crea un registro de Bitácora se corrigen desde la Bitácora.
 const esMovDeBitacora = (m) => m.origen === "bitacora" || String(m.nota || "").startsWith("Recibido — registro de Bitácora");
 
-function openMovModal(itemId) {
+let movItemActual = null;  // el material al que se le está registrando el movimiento
+
+// Muestra/oculta y llena los campos de acero (kg) y de cantidad ejecutada.
+function prepararCamposMov(m) {
+  const it = movItemActual;
+  if (!it) return;
+  const visible = it.pesoMetro > 0 || esNombreAcero(it.nombre);
+  document.getElementById("m-acero-field").style.display = visible ? "block" : "none";
+  document.getElementById("m-pesoMetro").value = it.pesoMetro > 0 ? it.pesoMetro : "";
+  document.getElementById("m-largoUnidad").value = it.largoUnidad > 0 ? it.largoUnidad : "";
+  let hint = "";
+  if (!(it.pesoMetro > 0)) {
+    const sug = pesoSugeridoPorNombre(it.nombre);
+    if (sug) { document.getElementById("m-pesoMetro").value = sug.kg; hint = `Sugerido para ${sug.pulg}" (#${sug.num}). Ajústalo si el tuyo es distinto. `; }
+  }
+  const porUnidad = !esUnidadMetro(it.unidad) && normTxt(it.unidad) !== "kg";
+  document.getElementById("m-largo-box").style.display = porUnidad ? "block" : "none";
+  hint += esUnidadMetro(it.unidad) ? "Este material se maneja en metros: kg = metros × peso por metro." : porUnidad ? `Como se maneja por "${it.unidad}", pon cuántos metros mide cada una.` : "";
+  document.getElementById("m-peso-hint").textContent = hint.trim();
+  document.getElementById("m-ejec-cant").value = m && m.cantEjecutada != null ? m.cantEjecutada : "";
+  document.getElementById("m-ejec-unidad").value = m && m.unidadEjecutada ? m.unidadEjecutada : "";
+  actualizarKgInfo();
+}
+function actualizarKgInfo() {
+  const box = document.getElementById("m-kg-info");
+  const it = movItemActual;
+  if (!it || document.getElementById("m-acero-field").style.display === "none") { box.textContent = ""; return; }
+  const kg = calcKg({ unidad: it.unidad, pesoMetro: document.getElementById("m-pesoMetro").value, largoUnidad: document.getElementById("m-largoUnidad").value }, parseFloat(document.getElementById("m-cantidad").value));
+  box.textContent = kg != null ? `≈ ${fmtKg(kg)} de acero` : "";
+}
+["m-cantidad", "m-pesoMetro", "m-largoUnidad"].forEach((id) => document.getElementById(id).addEventListener("input", actualizarKgInfo));
+
+async function openMovModal(itemId) {
   editingMovId = null;
   movEditando = null;
   movTargetItemId = itemId;
   movForm.reset();
+  movItemActual = await getItem(itemId);
   document.getElementById("movModalTitle").textContent = "Registrar movimiento";
   document.getElementById("btnMovEliminar").style.display = "none";
   document.getElementById("m-actividad").value = "";
   document.getElementById("m-fecha").value = hoyLocalISO();
   document.querySelectorAll("#movTipoChips .chip").forEach((c) => c.classList.toggle("selected", c.dataset.value === "entrada"));
+  prepararCamposMov(null);
   actualizarCampoActividadMov();
   movModal.classList.add("open");
 }
@@ -3320,6 +3438,8 @@ async function openEditMovModal(movId) {
   document.getElementById("m-fecha").value = m.fecha;
   document.getElementById("m-nota").value = m.nota || "";
   document.getElementById("m-actividad").value = "";
+  movItemActual = await getItem(m.itemId);
+  prepararCamposMov(m);
   await actualizarCampoActividadMov(m.actividadId);
   // Si la actividad ya no está en la lista, se deja escrita como "nueva" para no perderla.
   if (m.tipo === "salida" && m.actividad && !(await getAllActividades()).some((a) => a.id === m.actividadId)) {
@@ -3345,6 +3465,10 @@ async function llenarSelectActividades(selId) {
   sel.innerHTML = `<option value="">— Elige la actividad —</option>` +
     acts.map((a) => `<option value="${a.id}">${escapeHtml(a.nombre)}</option>`).join("") +
     `<option value="__nueva__">➕ Nueva actividad…</option>`;
+  // Sugerencias de unidad para "cantidad realizada": las del inventario + las más comunes de obra.
+  const und = new Map();
+  [...(await getAllUnidadesInventario()).map((u) => u.nombre), "und", "m", "m²", "m³", "ml", "kg", "global"].forEach((x) => { if (!und.has(normTxt(x))) und.set(normTxt(x), x); });
+  document.getElementById("m-ejec-unidades").innerHTML = [...und.values()].map((x) => `<option value="${escapeHtml(x)}"></option>`).join("");
   if (selId != null && acts.some((a) => a.id === selId)) sel.value = String(selId);
   else if (previo && [...sel.options].some((o) => o.value === previo)) sel.value = previo;
   else if (!acts.length) sel.value = "__nueva__";
@@ -3353,9 +3477,18 @@ async function llenarSelectActividades(selId) {
 function actualizarActividadNuevaBox() {
   const nueva = document.getElementById("m-actividad-sel").value === "__nueva__";
   document.getElementById("m-actividad-nueva-box").style.display = nueva ? "block" : "none";
+  document.getElementById("m-ejec-box").style.display = document.getElementById("m-actividad-sel").value !== "" ? "block" : "none";
   if (nueva) pintarSugerenciasActividad();
 }
-document.getElementById("m-actividad-sel").addEventListener("change", actualizarActividadNuevaBox);
+document.getElementById("m-actividad-sel").addEventListener("change", async () => {
+  actualizarActividadNuevaBox();
+  const v = document.getElementById("m-actividad-sel").value;
+  if (v && v !== "__nueva__") {
+    const a = (await getAllActividades()).find((x) => x.id === parseInt(v, 10));
+    const u = document.getElementById("m-ejec-unidad");
+    if (a && a.ultimaUnidad && !u.value) u.value = a.ultimaUnidad; // recuerda la unidad que usaste con esa actividad
+  }
+});
 
 // Mientras escribe una actividad nueva, avisa si ya existe una igual o parecida (y deja elegirla).
 async function pintarSugerenciasActividad() {
@@ -3402,6 +3535,13 @@ movForm.addEventListener("submit", async (e) => {
   }
 
   const fechaMov = document.getElementById("m-fecha").value;
+  const ejCant = parseFloat(document.getElementById("m-ejec-cant").value);
+  const ejUnidad = document.getElementById("m-ejec-unidad").value.trim();
+  if (tipo === "salida" && document.getElementById("m-actividad-sel").value && ejCant > 0 && !ejUnidad) {
+    showToast("Pon la unidad de lo realizado (Ej: m³, und, zapatas)");
+    document.getElementById("m-ejec-unidad").focus();
+    return;
+  }
   let act = null;
   if (tipo === "salida") {
     const sel = document.getElementById("m-actividad-sel");
@@ -3428,7 +3568,27 @@ movForm.addEventListener("submit", async (e) => {
   const mov = { ...(editingMovId ? movEditando : {}), itemId: movTargetItemId, tipo, cantidad, fecha: fechaMov, nota: document.getElementById("m-nota").value.trim() };
   delete mov.actividadId;
   delete mov.actividad;
-  if (act) { mov.actividadId = act.id; mov.actividad = act.nombre; }
+  delete mov.kg;
+  delete mov.cantEjecutada;
+  delete mov.unidadEjecutada;
+  if (act) {
+    mov.actividadId = act.id;
+    mov.actividad = act.nombre;
+    if (ejCant > 0) {
+      mov.cantEjecutada = ejCant;
+      mov.unidadEjecutada = ejUnidad;
+      act.ultimaUnidad = ejUnidad;
+      await saveActividad(act);
+    }
+  }
+  // Peso del acero: se guarda en el material y se calcula el kg de este movimiento
+  if (document.getElementById("m-acero-field").style.display !== "none") {
+    const p = parseFloat(document.getElementById("m-pesoMetro").value), l = parseFloat(document.getElementById("m-largoUnidad").value);
+    item.pesoMetro = p > 0 ? p : null;
+    item.largoUnidad = l > 0 ? l : null;
+  }
+  const kgMov = calcKg(item, cantidad);
+  if (kgMov != null) mov.kg = kgMov;
   if (editingMovId) await putIntoStore("inv_movs", mov);
   else await addMov(mov);
 
@@ -3471,21 +3631,26 @@ async function renderActividadesModal() {
     const ms = por[a.id] || [];
     const tot = {};
     ms.forEach((m) => {
-      const t = tot[m.itemId] = tot[m.itemId] || { nombre: m._item.nombre, unidad: m._item.unidad || "", cant: 0 };
+      const t = tot[m.itemId] = tot[m.itemId] || { nombre: m._item.nombre, unidad: m._item.unidad || "", cant: 0, kg: 0 };
       t.cant += m.cantidad;
+      t.kg += m.kg || 0;
     });
     const filas = Object.values(tot).sort(compararNombres).map((t) =>
-      `<div class="mov-row"><div>${escapeHtml(t.nombre)}</div><div class="mov-type salida">${redondear2(t.cant)} ${escapeHtml(t.unidad)}</div></div>`).join("") ||
+      `<div class="mov-row"><div>${escapeHtml(t.nombre)}</div><div class="mov-type salida">${redondear2(t.cant)} ${escapeHtml(t.unidad)}${t.kg > 0 ? " · ≈ " + fmtKg(t.kg) : ""}</div></div>`).join("") ||
       `<div class="mov-nota" style="padding:6px 0;">Aún no se ha sacado material para esta actividad.</div>`;
     const nMat = Object.keys(tot).length;
+    const totKg = ms.reduce((t, m) => t + (m.kg || 0), 0);
+    const ejecRows = ms.filter((m) => m.cantEjecutada != null).sort((x, y) => y.fecha.localeCompare(x.fecha)).map((m) =>
+      `<div class="mov-row"><div>${formatFechaLarga(m.fecha)} <small style="color:var(--ink-soft);">(${escapeHtml(m._item.nombre)})</small></div><div class="mov-type entrada">${redondear2(m.cantEjecutada)} ${escapeHtml(m.unidadEjecutada || "")}</div></div>`).join("");
     return `<div class="item-card" data-id="${a.id}">
       <div class="item-head">
         <div><div class="item-name">${escapeHtml(a.nombre)}</div>
-        <div class="item-sub">${ms.length} salida${ms.length === 1 ? "" : "s"} · ${nMat} material${nMat === 1 ? "" : "es"}</div></div>
+        <div class="item-sub">${ms.length} salida${ms.length === 1 ? "" : "s"} · ${nMat} material${nMat === 1 ? "" : "es"}${totKg > 0 ? " · ⚖ " + fmtKg(totKg) : ""}</div></div>
         <span class="entry-caret">▾</span>
       </div>
       <div class="item-body">
         <div class="entry-block"><div class="k">Material usado en esta actividad</div>${filas}</div>
+        ${ejecRows ? `<div class="entry-block"><div class="k">Cantidad realizada (anotada en cada salida)</div>${ejecRows}</div>` : ""}
         <div class="entry-actions" style="margin-top:12px;">
           <button type="button" class="btn btn-secondary" data-act="renombrar" data-id="${a.id}">Renombrar</button>
           <button type="button" class="btn btn-danger" data-act="eliminar" data-id="${a.id}">Eliminar</button>
@@ -5796,7 +5961,7 @@ form.addEventListener("submit", async (e) => {
 });
 
 // ---------- Copia de seguridad ----------
-const APP_VERSION = "v35";
+const APP_VERSION = "v36";
 const BACKUP_STORES = ["obras", "bitacora", "inv_items", "inv_movs", "personal", "asistencia", "nomina_pagos", "maq_equipos", "maq_usos", "caja_movs", "pedidos", "dias_trabajados", "cargos", "tareas", "categorias_inventario", "unidades_inventario", "actividades_inventario", "devoluciones", "deudas"];
 
 document.getElementById("btnExport").addEventListener("click", async () => {
