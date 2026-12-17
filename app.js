@@ -983,6 +983,21 @@ function getUsosForEquipo(equipoId) {
   });
 }
 
+function getUso(id) {
+  return new Promise((resolve, reject) => {
+    const req = tx("maq_usos", "readonly").get(id);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = (e) => reject(e);
+  });
+}
+function deleteUso(id) {
+  return new Promise((resolve, reject) => {
+    const req = tx("maq_usos", "readwrite").delete(id);
+    req.onsuccess = () => resolve();
+    req.onerror = (e) => reject(e);
+  });
+}
+
 function addUso(uso) {
   return new Promise((resolve, reject) => {
     const req = tx("maq_usos", "readwrite").add(uso);
@@ -4402,6 +4417,8 @@ function ensureMaqReporteDefaults() {
   if (!fin.value) fin.value = new Date().toISOString().slice(0, 10);
 }
 
+let maqAbrirId = null; // equipo que debe quedar abierto después de guardar un uso
+
 async function renderEquipoList() {
   ensureMaqReporteDefaults();
   const equipos = await getAllEquipos();
@@ -4444,6 +4461,14 @@ async function renderEquipoList() {
   listEl.querySelectorAll("[data-action='delete-equipo']").forEach((btn) => {
     btn.addEventListener("click", (ev) => { ev.stopPropagation(); handleDeleteEquipo(parseInt(btn.dataset.id)); });
   });
+  listEl.querySelectorAll("[data-action='edit-uso']").forEach((btn) => {
+    btn.addEventListener("click", (ev) => { ev.stopPropagation(); openEditUsoModal(parseInt(btn.dataset.id, 10)); });
+  });
+  if (maqAbrirId != null) {
+    const card = listEl.querySelector(`.item-card[data-id="${maqAbrirId}"]`);
+    maqAbrirId = null;
+    if (card) card.classList.add("open");
+  }
   listEl.querySelectorAll("[data-action='add-uso']").forEach((btn) => {
     btn.addEventListener("click", (ev) => { ev.stopPropagation(); openUsoModal(parseInt(btn.dataset.id)); });
   });
@@ -4462,7 +4487,7 @@ function formatUsoMetodoDetalle(u) {
 function renderEquipoCard(eq, usos, horasTotales) {
   const costoTotal = eq.tarifaHora ? horasTotales * eq.tarifaHora : null;
   const usoRows = usos.length
-    ? usos.slice(0, 15).map((u) => {
+    ? usos.slice(0, 40).map((u) => {
         const metodoDetalle = formatUsoMetodoDetalle(u);
         return `
         <div class="mov-row">
@@ -4471,7 +4496,10 @@ function renderEquipoCard(eq, usos, horasTotales) {
             ${metodoDetalle ? `<div class="mov-nota">${escapeHtml(metodoDetalle)}</div>` : ""}
             ${u.nota ? `<div class="mov-nota">${escapeHtml(u.nota)}</div>` : ""}
           </div>
-          <div class="mov-date">${formatFechaLarga(u.fecha)}</div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <div class="mov-date">${formatFechaLarga(u.fecha)}</div>
+            <button type="button" class="clima-quitar" style="width:36px;height:36px;color:var(--navy);" data-action="edit-uso" data-id="${u.id}" aria-label="Editar uso">✎</button>
+          </div>
         </div>`;
       }).join("")
     : `<div class="mov-nota" style="padding:8px 0;">Sin usos registrados todavía.</div>`;
@@ -4604,10 +4632,59 @@ document.querySelectorAll("#metodoUsoChips .chip").forEach((chip) => {
   document.getElementById(id).addEventListener("input", actualizarHorasCalculadasUso);
 });
 
+let editingUsoId = null;
+let usoEditando = null;
+
+function seleccionarMetodoUso(metodo) {
+  document.querySelectorAll("#metodoUsoChips .chip").forEach((c) => c.classList.remove("selected", "sel-presente"));
+  document.querySelector(`#metodoUsoChips .chip[data-value='${metodo}']`).classList.add("selected", "sel-presente");
+  setMetodoUsoFields(metodo);
+}
+
+async function openEditUsoModal(usoId) {
+  const u = await getUso(usoId);
+  if (!u) return;
+  editingUsoId = usoId;
+  usoEditando = u;
+  usoTargetEquipoId = u.equipoId;
+  usoForm.reset();
+  document.getElementById("usoModalTitle").textContent = "Editar uso";
+  document.getElementById("btnUsoEliminar").style.display = "block";
+  document.getElementById("u-fecha").value = u.fecha;
+  document.getElementById("u-operador").value = u.operador || "";
+  document.getElementById("u-nota").value = u.nota || "";
+  const metodo = u.metodo || "directo";
+  if (metodo === "horometro") {
+    document.getElementById("u-horometroInicial").value = u.horometroInicial ?? "";
+    document.getElementById("u-horometroFinal").value = u.horometroFinal ?? "";
+  } else if (metodo === "horas_reloj") {
+    document.getElementById("u-horaInicio").value = u.horaInicio || "";
+    document.getElementById("u-horaFin").value = u.horaFin || "";
+  } else {
+    document.getElementById("u-horas").value = u.horas ?? "";
+  }
+  seleccionarMetodoUso(metodo);
+  usoModal.classList.add("open");
+}
+
+document.getElementById("btnUsoEliminar").addEventListener("click", async () => {
+  if (!editingUsoId) return;
+  if (!confirm("¿Eliminar este registro de uso?\n\nSe descuentan esas horas del equipo.")) return;
+  await deleteUso(editingUsoId);
+  maqAbrirId = usoEditando.equipoId;
+  closeUsoModal();
+  showToast("Uso eliminado");
+  renderEquipoList();
+});
+
 function openUsoModal(equipoId) {
+  editingUsoId = null;
+  usoEditando = null;
   usoTargetEquipoId = equipoId;
   usoForm.reset();
-  document.getElementById("u-fecha").value = new Date().toISOString().slice(0, 10);
+  document.getElementById("usoModalTitle").textContent = "Registrar uso";
+  document.getElementById("btnUsoEliminar").style.display = "none";
+  document.getElementById("u-fecha").value = hoyLocalISO();
   document.querySelectorAll("#metodoUsoChips .chip").forEach((c) => c.classList.remove("selected", "sel-presente"));
   document.querySelector("#metodoUsoChips .chip[data-value='directo']").classList.add("selected", "sel-presente");
   setMetodoUsoFields("directo");
@@ -4622,12 +4699,15 @@ usoForm.addEventListener("submit", async (e) => {
 
   let horas = null;
   const uso = {
+    ...(editingUsoId ? usoEditando : {}),
     equipoId: usoTargetEquipoId,
     fecha: document.getElementById("u-fecha").value,
     metodo: metodoUsoActual,
     operador: document.getElementById("u-operador").value.trim(),
     nota: document.getElementById("u-nota").value.trim(),
   };
+  // al editar, se limpian los datos del método anterior por si cambió de método
+  delete uso.horometroInicial; delete uso.horometroFinal; delete uso.horaInicio; delete uso.horaFin;
 
   if (metodoUsoActual === "directo") {
     horas = parseFloat(document.getElementById("u-horas").value);
@@ -4654,9 +4734,11 @@ usoForm.addEventListener("submit", async (e) => {
   }
 
   uso.horas = horas;
-  await addUso(uso);
+  if (editingUsoId) await putIntoStore("maq_usos", uso);
+  else await addUso(uso);
+  maqAbrirId = usoTargetEquipoId;
   closeUsoModal();
-  showToast("Uso registrado");
+  showToast(editingUsoId ? "Uso corregido" : "Uso registrado");
   renderEquipoList();
 });
 
@@ -5961,7 +6043,7 @@ form.addEventListener("submit", async (e) => {
 });
 
 // ---------- Copia de seguridad ----------
-const APP_VERSION = "v36";
+const APP_VERSION = "v37";
 const BACKUP_STORES = ["obras", "bitacora", "inv_items", "inv_movs", "personal", "asistencia", "nomina_pagos", "maq_equipos", "maq_usos", "caja_movs", "pedidos", "dias_trabajados", "cargos", "tareas", "categorias_inventario", "unidades_inventario", "actividades_inventario", "devoluciones", "deudas"];
 
 document.getElementById("btnExport").addEventListener("click", async () => {
